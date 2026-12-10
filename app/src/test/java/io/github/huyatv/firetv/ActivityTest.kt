@@ -2,6 +2,9 @@ package io.github.huyatv.firetv
 import android.content.Intent
 import android.widget.EditText
 import android.widget.TextView
+import android.view.View
+import android.view.KeyEvent
+import java.time.Duration
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,6 +17,45 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[25,28])
 class ActivityTest {
+    @Test fun retryingAfterFatalErrorRestartsChromeIdleTimer() {
+        val intent=Intent(RuntimeEnvironment.getApplication(),PlayerActivity::class.java).putExtra("room","29385237")
+        val controller=Robolectric.buildActivity(PlayerActivity::class.java,intent).create()
+        val activity=controller.get()
+        val show=PlayerActivity::class.java.getDeclaredMethod("showMessage",String::class.java,Boolean::class.javaPrimitiveType).apply {isAccessible=true}
+        show.invoke(activity,"播放失败",true)
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
+        assertEquals(View.VISIBLE,activity.findViewById<View>(R.id.player_chrome).visibility)
+        show.invoke(activity,"正在重新连接…",false)
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
+        assertEquals("A retry must restore auto-clear after leaving a fatal state",View.GONE,activity.findViewById<View>(R.id.player_chrome).visibility)
+        controller.destroy()
+    }
+    @Test fun ordinaryPlayerChromeHidesAfterFiveIdleSecondsEvenBeforeMediaIsReady() {
+        val intent=Intent(RuntimeEnvironment.getApplication(),PlayerActivity::class.java).putExtra("room","29385237")
+        val controller=Robolectric.buildActivity(PlayerActivity::class.java,intent).create()
+        val activity=controller.get()
+        val toolbar=activity.window.decorView.let { root ->
+            fun find(view:View):View? {
+                if(view is android.widget.LinearLayout && view.childCount>0 && (view.getChildAt(0) as? TextView)?.text=="返回") return view
+                if(view is android.view.ViewGroup) for(i in 0 until view.childCount) find(view.getChildAt(i))?.let { return it }
+                return null
+            }
+            find(root)!!
+        }
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
+        assertEquals("Idle playback must clear both the custom toolbar and Media3 chrome",View.GONE,toolbar.visibility)
+        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_UP))
+        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_UP))
+        assertEquals(View.VISIBLE,toolbar.visibility)
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofSeconds(4))
+        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_RIGHT))
+        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_RIGHT))
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofSeconds(4))
+        assertEquals("Interaction inside a focused child must reset the idle timer",View.VISIBLE,toolbar.visibility)
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+        assertEquals(View.GONE,toolbar.visibility)
+        controller.destroy()
+    }
     @Test fun invalidRoomInputStaysOnHomeWithActionableError() {
         val controller=Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity=controller.get()

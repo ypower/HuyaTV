@@ -48,6 +48,10 @@ class PlayerActivity:Activity() {
     private var foreground=false
     private var automatic=true
     private var showStats=false
+    private var chromeVisible=true
+    private var fatalMessage=false
+    private var wakeKey=-1
+    private val clearChrome=Runnable { if(!fatalMessage) hideChrome() }
     private val coordinator=PlaybackCoordinator()
     private var playIntent:Boolean
         get()=coordinator.playWhenReady
@@ -87,9 +91,9 @@ class PlayerActivity:Activity() {
     }
     private fun buildUi() {
         val root=FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        videoView=PlayerView(this).apply { keepScreenOn=true; controllerShowTimeoutMs=7000; useController=true }
+        videoView=PlayerView(this).apply { keepScreenOn=true; controllerShowTimeoutMs=0; controllerAutoShow=false; controllerHideOnTouch=false; useController=true }
         root.addView(videoView,FrameLayout.LayoutParams(-1,-1))
-        toolbar=TvUi.row(this).apply { setBackgroundColor(0xdd0b1020.toInt()); setPadding(TvUi.dp(this@PlayerActivity,16),TvUi.dp(this@PlayerActivity,8),TvUi.dp(this@PlayerActivity,16),TvUi.dp(this@PlayerActivity,8)) }
+        toolbar=TvUi.row(this).apply { id=R.id.player_chrome; setBackgroundColor(0xdd0b1020.toInt()); setPadding(TvUi.dp(this@PlayerActivity,16),TvUi.dp(this@PlayerActivity,8),TvUi.dp(this@PlayerActivity,16),TvUi.dp(this@PlayerActivity,8)) }
         toolbar.addView(TvUi.button(this,"返回") { finish() })
         qualityButton=TvUi.button(this,"清晰度：自动") { chooseQuality() }; toolbar.addView(qualityButton)
         toolbar.addView(TvUi.button(this,"线路") { chooseLine() })
@@ -108,8 +112,51 @@ class PlayerActivity:Activity() {
         root.addView(messagePanel,FrameLayout.LayoutParams(-2,-2,Gravity.CENTER))
         stats=TvUi.label(this,"",15f).apply { setPadding(16,10,16,10); setBackgroundColor(0xdd0b1020.toInt()); visibility=View.GONE }
         root.addView(stats,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.START).apply { leftMargin=TvUi.dp(this@PlayerActivity,16); bottomMargin=TvUi.dp(this@PlayerActivity,110) })
-        videoView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility -> toolbar.visibility=visibility })
+        videoView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
+            chromeVisible=visibility==View.VISIBLE
+            toolbar.visibility=visibility
+            stats.visibility=if(chromeVisible && showStats) View.VISIBLE else View.GONE
+            handler.removeCallbacks(clearChrome)
+            if(chromeVisible && !fatalMessage) handler.postDelayed(clearChrome,5000)
+        })
+        videoView.setOnTouchListener { _,event ->
+            if(event.action==android.view.MotionEvent.ACTION_DOWN) { showChrome(); true } else false
+        }
         setContentView(root)
+        showChrome()
+    }
+    private fun showChrome() {
+        chromeVisible=true; videoView.showController(); toolbar.visibility=View.VISIBLE
+        stats.visibility=if(showStats) View.VISIBLE else View.GONE
+        handler.removeCallbacks(clearChrome)
+        if(!fatalMessage) handler.postDelayed(clearChrome,5000)
+    }
+    private fun hideChrome() {
+        handler.removeCallbacks(clearChrome); chromeVisible=false
+        videoView.hideController(); toolbar.visibility=View.GONE; stats.visibility=View.GONE
+        videoView.requestFocus()
+    }
+    override fun onWindowFocusChanged(hasFocus:Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if(!::videoView.isInitialized) return
+        if(!hasFocus) handler.removeCallbacks(clearChrome) else if(chromeVisible) showChrome()
+    }
+    override fun dispatchKeyEvent(event:KeyEvent):Boolean {
+        val key=event.keyCode
+        if(event.action==KeyEvent.ACTION_UP && key==wakeKey) { wakeKey=-1; return true }
+        if(event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0 && ::videoView.isInitialized) {
+            if(key==KeyEvent.KEYCODE_BACK || key==KeyEvent.KEYCODE_ESCAPE) {
+                if(chromeVisible && !fatalMessage) { hideChrome(); wakeKey=key; return true }
+            } else if(key in listOf(KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_DOWN,KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER)) {
+                val hidden=!chromeVisible
+                showChrome()
+                if(hidden) {
+                    if(key==KeyEvent.KEYCODE_DPAD_UP) qualityButton.requestFocus() else videoView.requestFocus()
+                    wakeKey=key; return true
+                }
+            } else if(key in listOf(KeyEvent.KEYCODE_MENU,KeyEvent.KEYCODE_MEDIA_PLAY,KeyEvent.KEYCODE_MEDIA_PAUSE,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,KeyEvent.KEYCODE_MEDIA_REWIND)) showChrome()
+        }
+        return super.dispatchKeyEvent(event)
     }
     override fun onStart() {
         super.onStart(); foreground=true
@@ -203,7 +250,11 @@ class PlayerActivity:Activity() {
             if(!foreground || ticket!=recoveryTicket) return@postDelayed
             recoveryPending=false
             rememberPosition()
-            if(target!=null) startSource(target,position) else loadMetadata(refresh=true,forceSync=forceSync)
+            if(target!=null) {
+                startSource(target,position)
+            } else {
+                loadMetadata(refresh=true,forceSync=forceSync)
+            }
         },delay)
     }
     private fun renewLiveUrl() {
@@ -270,9 +321,11 @@ class PlayerActivity:Activity() {
         AlertDialog.Builder(this).setTitle("当前清晰度的可用线路").setSingleChoiceItems(lines.map { "${it.cdn} / ${it.protocol.uppercase()}" }.toTypedArray(),lines.indexOfFirst { it.id==source.id }) { dialog,index -> dialog.dismiss(); switchSource(lines[index]) }.setNegativeButton("取消",null).show()
     }
     private fun showMessage(text:String,fatal:Boolean=false) {
+        fatalMessage=fatal
         message.text=text; spinner.visibility=if(fatal) View.GONE else View.VISIBLE
         retryButton.visibility=if(fatal) View.VISIBLE else View.GONE; messagePanel.visibility=View.VISIBLE
-        if(fatal) { toolbar.visibility=View.VISIBLE; retryButton.requestFocus() }
+        if(fatal) { showChrome(); retryButton.requestFocus() }
+        else if(chromeVisible) { showChrome() }
     }
     private fun showError(text:String) { loading=false; recoveryTicket++; recoveryPending=false; engine?.player?.stop(); showMessage(text,true) }
     override fun onKeyDown(keyCode:Int,event:KeyEvent):Boolean {

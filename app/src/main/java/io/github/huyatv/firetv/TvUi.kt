@@ -22,8 +22,8 @@ object TvUi {
     fun row(context:Context)=LinearLayout(context).apply { orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL }
     fun rounded(context:Context,color:Int)=GradientDrawable().apply { setColor(color); cornerRadius=dp(context,10).toFloat() }
     fun button(context:Context,value:String,action:()->Unit)=Button(context).apply {
-        text=value; textSize=17f; isAllCaps=false; isFocusable=true
-        minHeight=dp(context,50); minimumHeight=dp(context,50)
+        text=value; textSize=15f; isAllCaps=false; isFocusable=true
+        minHeight=dp(context,44); minimumHeight=dp(context,44)
         setPadding(dp(context,16),dp(context,8),dp(context,16),dp(context,8))
         background=StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused),rounded(context,Color.rgb(255,180,84)))

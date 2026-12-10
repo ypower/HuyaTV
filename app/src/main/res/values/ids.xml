@@ -3,4 +3,5 @@
     <item name="open_room" type="id"/>
     <item name="home_status" type="id"/>
     <item name="playback_status" type="id"/>
+    <item name="player_chrome" type="id"/>
 </resources>
