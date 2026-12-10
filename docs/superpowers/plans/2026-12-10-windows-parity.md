@@ -45,4 +45,4 @@
 - [x] Wire account actions, nickname, auto/manual sync, local delete/private/unfollow menus and collapsible home input into Main.kt.
 - [x] Record permanent APK/x64 parity requirement in AGENTS.md, update README and feature matrix; add joint verification/release script.
 - [x] Run all Windows and Android tests/lint/build; render actual desktop UI and verify packaged launcher/components/x64 machine type.
-- [ ] Package Windows test6, corresponding APK and matching source; hash/archive verification and precise validation report.
+- [x] Package Windows test6, corresponding APK and matching source; hash/archive verification and precise validation report.
