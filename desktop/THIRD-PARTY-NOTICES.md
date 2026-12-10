@@ -11,4 +11,4 @@ This portable distribution includes unmodified third-party binaries. Their origi
 - Gson: Apache License 2.0. https://github.com/google/gson
 - Guava: Apache License 2.0. https://github.com/google/guava
 
-Dependency JARs retain their original metadata. A GPL v3 license text is in `licenses/GPL-3.0.txt`; the full VLC distribution and Java runtime retain their own license directories. Corresponding Huya TV application source is supplied in the accompanying project source archive. Huya TV is an independent preview client and is not affiliated with or endorsed by Huya or VideoLAN.
+Dependency JARs retain their original metadata. A GPL v3 license text is in `licenses/GPL-3.0.txt`; the full VLC distribution and Java runtime retain their own license directories. Corresponding Huya TV application source is supplied in the accompanying project source archive. Huya TV is an independent client and is not affiliated with or endorsed by Huya or VideoLAN.

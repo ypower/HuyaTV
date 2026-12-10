@@ -20,8 +20,8 @@ public class PackageImage {
         Path probe=Files.createTempFile(image,"write-probe-",".tmp"); Files.delete(probe);
         Map<String,Object> p=new HashMap<>();
         put(p,"SOURCE_DIR",input); put(p,"MAIN_JAR",Path.of("HuyaTV.jar")); put(p,"MAIN_CLASS","io.github.huyatv.desktop.MainKt");
-        put(p,"NAME","HuyaTV"); put(p,"APP_NAME","HuyaTV"); put(p,"VERSION",version); put(p,"VENDOR","HuyaTV Preview");
-        put(p,"DESCRIPTION","Huya TV Windows x64 preview"); put(p,"TEMP_ROOT",temp); put(p,"JAVA_OPTIONS",List.of("-Dfile.encoding=UTF-8","-Djava.net.useSystemProxies=true")); put(p,"ARGUMENTS",List.of());
+        put(p,"NAME","HuyaTV"); put(p,"APP_NAME","HuyaTV"); put(p,"VERSION",version); put(p,"VENDOR","HuyaTV");
+        put(p,"DESCRIPTION","Huya TV Windows x64 "+version); put(p,"TEMP_ROOT",temp); put(p,"JAVA_OPTIONS",List.of("-Dfile.encoding=UTF-8","-Djava.net.useSystemProxies=true")); put(p,"ARGUMENTS",List.of());
         if(args.length>3) put(p,"ICON",Path.of(args[3]).toAbsolutePath());
         Class<?> builder=Class.forName("jdk.jpackage.internal.WindowsAppImageBuilder");
         Constructor<?> ctor=builder.getDeclaredConstructor(Path.class); ctor.setAccessible(true);

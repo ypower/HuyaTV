@@ -1,88 +1,106 @@
-# 虎牙 TV · Fire TV 测试版
+# HuyaTV · 虎牙 TV
 
-为Fire TV / Android TV和Windows x64重建的虎牙客户端，Android包名 `io.github.huyatv.firetv`，版本 `1.0.0-test6`。只包含虎牙房间、直播、房间轮播、历史回放与收藏，不包含斗鱼和B站功能。
+面向 **Android TV / Fire TV** 与 **Windows x64** 的虎牙直播、轮播和回放客户端。围绕大屏浏览、遥控器操作和桌面播放设计，两端同步维护功能与版本。
 
-test6将APK的账号、双向收藏、后台画质、弹幕、清屏、回放续播与诊断同步到Windows。用户要求以后两端同步修改，已写入[项目规则](AGENTS.md)、[功能清单](docs/feature-parity.md)及联合验证脚本`scripts/verify-both.ps1`；两端读取同一份版本定义`version.properties`。实际验证范围以交付报告为准。
+**当前版本：1.0.0** · [下载正式版](https://github.com/ypower/HuyaTV/releases/latest) · [Windows 使用说明](desktop/README.md)
 
-test5 画质菜单按后台提供的名称和顺序显示，合并同一档位的线路，不补充分辨率名称、不设1080p上限。新增按账号隔离的双向收藏同步、本机删除和取消虎牙关注；新增默认关闭的直播/房间轮播弹幕，提供精简/丰富两档密度及顶部/底部/全屏位置。详见 [本版验证与限制](docs/test5-validation.md)。
+## 功能
 
-保留test4真实昵称、扫码后自动同步、紧凑首页和可见的“同步收藏”按钮；播放器不再依据界面视口收缩分辨率，仍遵守真实解码能力。
+| 功能 | 说明 |
+| --- | --- |
+| 直播与轮播 | 输入房间号或官方房间链接，按房间实际状态进入直播或轮播；可选择播放线路 |
+| 历史回放 | 分页浏览主播录像，支持官方视频链接、暂停、快进快退和跨重启续播，接近结尾时清除续播点 |
+| 后台画质 | 按虎牙返回的名称、顺序和实际档位展示，保留同码率的不同档位；不设 1080p 上限，实际可用画质取决于源、权限和设备解码能力 |
+| 自动播放策略 | 提供自动与手动画质，结合播放状态谨慎升降档，支持地址续签、线路切换、有限重试与错误诊断 |
+| 扫码登录 | 使用官方虎牙 APP 扫码并在手机确认；首页显示昵称，登录后自动读取关注，保留手动“同步收藏”入口 |
+| 收藏与关注 | 支持登录后新增收藏同步为关注、手动双向同步、仅本机收藏、本机删除和确认后取消账号关注；失败操作按账号保存并有限重试 |
+| 封面首页 | 横幅封面矩阵展示收藏与房间状态，支持分页、房间输入和卡片管理 |
+| 弹幕 | 每次进入播放默认关闭；提供精简 / 丰富两档密度，以及顶部 / 底部 / 全屏位置，记住显示设置 |
+| 自动清屏 | 播放界面闲置 5 秒隐藏普通控制层，遥控器、键盘或鼠标可唤出；错误提示和弹窗保持可操作 |
+| 大屏与桌面 | Android 支持电视遥控器焦点导航；Windows 支持窗口 / 全屏、快捷键和鼠标操作，便携包自带运行环境与 VLC |
 
-本版加入原创虎头播放图标、Android 自适应图标和 16:9 电视横幅，详见 [图标资源](docs/branding.md)。
+登录后的自动刷新负责读取关注；手动“同步收藏”才会合并既有本地收藏并上传需要同步的条目。“从本机删除”保持本机隐藏，不修改账号关注；“取消虎牙关注并删除”需要明确确认。标记为“仅保存在本机”的条目不会上传。
 
-test3将首页和回放页改为16:9封面矩阵，加入真正的虎牙APP扫码登录与自动同步，控制层闲置5秒隐藏。[Windows x64桌面版](desktop/README.md)复用Kotlin核心、使用VLC原生解码。两端保留各自的原生控件，从test6起每次功能修改同时完成两端适配与验证。
+直播和房间轮播可显示实时弹幕。独立历史视频目前没有可核验的历史弹幕源，会提示不可用；客户端不发送聊天消息。
 
-## 使用
+## 安装与操作
 
-把交付的 APK 传到 Fire TV 安装，打开“虎牙 TV”。默认房间为 **29385237**；也可输入其他房间号或官方房间链接。
+从 [Releases](https://github.com/ypower/HuyaTV/releases/latest) 下载对应平台的文件，可用同页的 `SHA256SUMS.txt` 校验完整性。
 
-- **进入房间**：根据虎牙返回的状态播放直播或轮播。
-- **添加房间**：点击首页“添加房间”展开输入栏，可进入或收藏；返回键收起输入栏。
-- **查看回放**：分页列出主播的历史录像。未开播的房间也可查看回放。
-- **视频链接**：可直接输入虎牙视频编号或 `www.huya.com/video/play/编号.html` / `v.huya.com/play/编号.html`。
-- **收藏房间**：未登录时保存在本机；登录后新添加的收藏自动同步为虎牙关注。历史录像会记录播放位置，接近结尾时清除续播点。
-- **账号同步**：用虎牙 APP 扫描并在手机确认，登录后自动读取关注。首页“同步收藏”会合并既有本地收藏与虎牙关注；自动后台刷新不上传旧本地条目。手机取消关注后，已同步关联的本地副本也会移除。明确设为“仅保存在本机”的条目不上传。账号菜单可恢复本机隐藏的关注。Keystore加密保存登录凭据，退出账号保留本地收藏。
-- **删除收藏**：长按卡片或按遥控器菜单键。“从本机删除”不改变虎牙账号关注，后续同步也保持隐藏；“取消虎牙关注并删除”需确认，执行账号取消关注。网络失败会保留按账号隔离的待同步操作，最多自动重试3次，之后可手动重试；写入后重新读取关注列表核对，未确认时不显示成功。
-- **封面矩阵**：方向键选择，确定播放；长按或菜单键打开房间回放/本地收藏管理。大量收藏分页展示，封面失败时仍可进入频道。
-- 播放中按**菜单键**选清晰度；方向键和确定键操作控制条，**播放/暂停键**控制播放，回放支持快进、快退。
-- **弹幕**：播放上方“弹幕：关”打开设置。每次新进入播放均默认关闭；开启后才建立匿名只读连接。支持精简/丰富两档密度，顶部/底部/全屏三种位置，密度和位置会记住。关闭、退出或切到后台立即断开，缓冲/暂停时清掉显示层；自动清屏只隐藏控制条，不关闭已开启的弹幕。直播及房间轮播显示实时聊天。独立历史视频目前缺少可核验的历史弹幕源，界面会提示不可用，不混入当前直播间聊天；没有发送弹幕功能。
-- 播放界面无操作 **5 秒**隐藏顶栏、进度控制及普通诊断叠层；方向键/确定键首次唤出控制层，随后可操作；返回键先关闭控制层，再次返回退出。致命错误保留重试入口，弹窗打开时暂停清屏计时。
-- 播放器上方提供“线路”“诊断”“错误信息”。诊断包含实际解码器、分辨率、缓冲、下载估计与丢帧。
+| 平台 | 文件与安装方式 |
+| --- | --- |
+| Android TV / Fire TV | 安装 `HuyaTV-1.0.0.apk`；最低 Android 7.0 / API 24，不依赖 Google Play 服务 |
+| Windows x64 | 完整解压 `HuyaTV-Windows-x64-1.0.0.zip`，运行 `HuyaTV.exe`，保留 `app`、`runtime`、`vlc` 与许可证目录，无需另外安装 Java 或 VLC |
+| 源码 | 下载 `HuyaTV-1.0.0-source.zip`，或克隆本仓库 |
 
-## 播放策略
+Android 包名为 `io.github.huyatv.firetv`。发行 APK 保持既有签名身份，内部版本号递增，支持覆盖安装并保留本地数据；自行构建时需要使用相同签名密钥才能覆盖已有安装。
 
-优先稳定。无带宽样本时从不高于约 720P / 2.5 Mbps 的可用档位起步；低缓冲时降档，稳定后保守升档。服务端未提供准确码率的较高档位不凭猜测自动升级，可手动选择。HLS 主清单若提供多码率，由 Media3 自适应选择；不同播放 URL 之间的清晰度切换可能短暂重新缓冲。
+- **电视**：方向键选择，确定键进入；菜单键或长按卡片管理收藏，播放中可打开画质与弹幕设置。返回键先收起控制层，再返回首页。
+- **Windows**：Enter 进入房间，右键 / 菜单键 / Shift+F10 管理卡片；F11 或双击视频切换全屏，空格暂停，左右键快退 / 快进 10 秒，M 静音，Esc 返回。
 
-系统解码器优先并允许解码器回退；直播、轮播和历史回放分开处理，全程常速播放。缓冲目标为 15–45 秒，起播约 2 秒、再次缓冲后约 5 秒恢复；媒体缓冲字节目标为低内存设备 16 MiB、其他设备 32 MiB。这些是播放器策略，不能消除持续带宽不足。
+## 架构
 
-直播使用匹配网页协议的签名和匿名观看标识，保留服务端签名有效期。到期前后台刷新相同源的鉴权参数，保持当前播放器；流地址/节目本身改变时才重新准备。失败时按冷却时间切换线路、降码率或刷新地址；60 秒内发生三次真实短卡顿也会触发降档或换线，排除起播、主动拖动和暂停造成的缓冲。每条失效线路每轮只强制续签一次，连续恢复尝试有次数上限。
+项目使用 **Kotlin 共享协议与播放策略，原生界面和播放器分别适配平台**。共享源码目前位于 Android 工程的 `core` 与部分 `data` 路径，Windows 通过 Gradle `sourceSets` 直接复用，不依赖 Android 运行环境。
 
-轮播首次从服务器同步位置，直播或轮播断流时有界地刷新节目；质量或线路切换保留当前位置，历史回放支持续播。播放器直接处理的暂停、拖动也会同步到恢复逻辑，避免延迟重试覆盖用户操作。应用退到后台会释放播放器与请求，返回时恢复播放意图；过期的直播地址会重新获取。
-
-## 构建
-
-需要 JDK 17、Android SDK Platform 36 和 Build Tools 36.0.0。工程使用 Gradle 8.13 / AGP 8.13.2 / Kotlin 2.3.0 / Media3 1.11.1，最低 API 24、target API 34；不依赖 Google Play 服务。
-
-用 Android Studio 打开工程，或在 Windows PowerShell 执行：
-
-```powershell
-.\scripts\build.ps1 -JavaHome '你的JDK17目录' -SdkPath '你的Android SDK目录'
-# 已使用 Windows 系统代理时，可增加 -UseSystemProxy。
+```mermaid
+flowchart TB
+    Huya[虎牙房间、视频、账号与弹幕服务]
+    Shared[共享 Kotlin：解析与签名、画质档位、恢复策略、弹幕协议与布局]
+    Android[Android TV / Fire TV：原生界面与遥控器导航]
+    Windows[Windows x64：Swing 界面与键盘鼠标操作]
+    Media3[Media3 / ExoPlayer]
+    VLC[VLCJ / VLC]
+    Keystore[Android Keystore 与本地数据]
+    DPAPI[Windows DPAPI 与本地数据]
+    Huya <--> Shared
+    Shared --> Android
+    Shared --> Windows
+    Android --> Media3
+    Android --> Keystore
+    Windows --> VLC
+    Windows --> DPAPI
 ```
 
-也可设置 `JAVA_HOME`、`ANDROID_HOME` 后使用标准 Gradle Wrapper：
+| 层次 | 主要职责与源码位置 |
+| --- | --- |
+| 协议与模型 | `app/src/main/java/io/github/huyatv/firetv/core/`：房间 / 视频解析、播放签名、输入识别、画质档位、恢复与自适应策略、弹幕协议和布局 |
+| 共享网络访问 | `app/src/main/java/io/github/huyatv/firetv/data/` 中的 `HuyaHttp`、`HuyaRepository`、`HuyaAccountClient`、`HuyaDanmakuClient`：HTTP 会话、节目目录、账号与只读弹幕连接 |
+| Android 应用 | `app/`：首页与回放目录、账号 / 收藏界面、Media3 播放器、生命周期、诊断、Keystore 会话和本地存储 |
+| Windows 应用 | `desktop/src/main/kotlin/io/github/huyatv/desktop/`：Swing 首页、VLC 原生播放、全屏与控制层、账号 / 收藏同步、DPAPI 会话和续播记录 |
+| 版本与验证 | `version.properties` 统一显示版本和平台内部版本；`scripts/verify-both.ps1` 联合运行双端测试、Android lint 与构建 |
+| 发布打包 | Android Gradle 生成 APK；`desktop/build-windows.ps1` 使用 JDK app image 打包 Windows 启动器、精简 JRE、VLC 和许可证 |
+
+两端分别管理原生播放器和界面状态，共用数据语义与策略。播放恢复遵守暂停、拖动和画质选择的用户意图，避免过期请求或旧媒体事件覆盖当前播放；账号同步按账号隔离待执行操作，写入后重新读取关注列表核对结果。
+
+账号会话在本机加密保存：Android 使用 Keystore，Windows 使用当前用户 DPAPI。Windows 数据默认位于 `%LOCALAPPDATA%\HuyaTV`。发行文件不预置账号登录态；退出登录后保留手动本地收藏。
+
+## 开发与构建
+
+| 组件 | 技术 |
+| --- | --- |
+| 公共语言与构建 | Kotlin 2.3.0、JDK 17、Gradle 8.13 |
+| Android | AGP 8.13.2、SDK Platform 36、Build Tools 36.0.0、target API 34、Media3 1.11.1 |
+| Windows | Swing、VLCJ 4.11.0、VLC 3.0.23 x64 |
+| 网络与测试 | OkHttp、Gson、JUnit、Android Robolectric |
+
+在 Windows PowerShell 中执行联合验证：
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+.\scripts\verify-both.ps1 -JavaHome 'C:\tools\jdk17' -SdkPath 'C:\Android\Sdk' -UseSystemProxy
 ```
 
-APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。自行构建的调试签名可能与交付 APK 不同；请保留自己的签名密钥以便后续覆盖安装。
-
-可选真实网络探测（会读取公开播放地址并下载、丢弃数个媒体分片，不上传 APK）：
+Android 正式构建：
 
 ```powershell
-.\gradlew.bat :app:networkProbe -PprobeRooms=29385237
+.\gradlew.bat :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease
 ```
 
-## 验证范围
+输出为 `app/build/outputs/apk/release/app-release-unsigned.apk`，需要使用自己的发行密钥签名。不要将签名密钥或真实账号凭据提交到仓库。
 
-详见 [验证记录](docs/validation.md)。自动测试、lint、构建及电脑上的取流/连续分片探测已运行。
-
-**尚未在用户的 Fire TV 真机上进行连续播放、解码及网络验收。** 本机 Android 模拟器也因虚拟化环境不可用，界面测试采用 Robolectric，不能代替硬件解码实测。安装后请先对目标房间连续播放至少 15 分钟，再测试清晰度切换、暂停/恢复和历史回放。如仍卡顿，记录“诊断”和“错误信息”中的内容，尤其是清晰度、线路、解码器、缓冲、下载估计与错误码。
-
-ADB 可用时，日志可读取：
+Windows 构建与打包：
 
 ```powershell
-adb logcat -d -s HuyaTV
-adb shell run-as io.github.huyatv.firetv cat files/playback.log
+.\desktop\build-windows.ps1 -Jdk 'C:\tools\jdk17' -Gradle 'C:\tools\gradle\bin\gradle.bat' -Vlc 'C:\tools\vlc-3.0.23' -OutputZip 'C:\outputs\HuyaTV-Windows-x64-1.0.0.zip'
 ```
 
-公开接口可能变化，未提供可公开播放地址或需要账号权限的内容会显示取流错误。
-
-## test3 验证补充
-
-用户已反馈 test2 在 Fire TV 上整体正常。本轮新增界面和清屏逻辑通过 API25/28 界面模拟回归，仍需在 Fire TV 上验收新界面的焦点与清屏效果。
-
-账号生产客户端已完成真实手机扫码验证：官方二维码状态由等待变为已扫码、已确认，随后 `checkLogin` 确认登录，正式关注接口返回该账号 7 个关注。验证过程使用内存会话，结束后销毁，未把账号登录态预置到交付 APK；安装新版后需要在应用内重新扫码。
-
-Windows 预览版已分别对目标房间 29385237 的轮播和另一个直播房间运行 VLC 原生解码探针，观察到真实视频、音频帧及播放时钟推进。此结果不能替代 Fire TV 的硬件验收；桌面预览版暂不提供账号登录界面，详见其说明。
+双端新增功能和行为修改须同步适配与验证，具体约定见 [功能清单](docs/feature-parity.md) 与 [项目维护要求](AGENTS.md)。自动测试与原生播放、真机解码和真实账号操作的验证范围分别记录在发行附件中。

@@ -23,7 +23,7 @@ if(!(Test-Path -LiteralPath $runtime)) {
 $portable=if($ImageRoot){[IO.Path]::GetFullPath($ImageRoot)}else{Join-Path $build ('portable/'+$release.versionName)}
 if(Test-Path -LiteralPath (Join-Path $portable 'HuyaTV')) { throw 'build/portable/HuyaTV already exists; choose a clean build directory before packaging' }
 New-Item -ItemType Directory -Force -Path $portable | Out-Null
-& (Join-Path $env:JAVA_HOME 'bin\jpackage.exe') --type app-image --name HuyaTV --app-version $release.windowsAppVersion --vendor 'HuyaTV Preview' --description ('Huya TV Windows x64 '+$release.versionName) --icon (Join-Path $PSScriptRoot 'huya.ico') --dest $portable --input (Join-Path $build 'install\HuyaTV\lib') --main-jar HuyaTV.jar --main-class io.github.huyatv.desktop.MainKt --runtime-image $runtime --java-options '-Dfile.encoding=UTF-8' --java-options '-Djava.net.useSystemProxies=true'
+& (Join-Path $env:JAVA_HOME 'bin\jpackage.exe') --type app-image --name HuyaTV --app-version $release.windowsAppVersion --vendor 'HuyaTV' --description ('Huya TV Windows x64 '+$release.versionName) --icon (Join-Path $PSScriptRoot 'huya.ico') --dest $portable --input (Join-Path $build 'install\HuyaTV\lib') --main-jar HuyaTV.jar --main-class io.github.huyatv.desktop.MainKt --runtime-image $runtime --java-options '-Dfile.encoding=UTF-8' --java-options '-Djava.net.useSystemProxies=true'
 $image=Join-Path $portable 'HuyaTV'
 if($LASTEXITCODE -ne 0) {
     Write-Output 'jpackage validation failed; using official JDK image builder with an actual workspace write probe.'
