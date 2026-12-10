@@ -13,7 +13,27 @@ android {
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     buildTypes { release { isMinifyEnabled = false } }
-    testOptions { unitTests.isReturnDefaultValues = true }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { test ->
+            test.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+            test.systemProperty("user.home", rootProject.layout.projectDirectory.dir(".gradle/test-home").asFile.absolutePath)
+            test.doFirst { rootProject.layout.projectDirectory.dir(".gradle/test-home").asFile.mkdirs() }
+            listOf("https.proxyHost","https.proxyPort","http.proxyHost","http.proxyPort").forEach { key ->
+                System.getProperty(key)?.let { value -> test.systemProperty(key,value) }
+            }
+        }
+    }
+}
+tasks.register<JavaExec>("networkProbe") {
+    dependsOn("compileDebugUnitTestKotlin")
+    classpath = tasks.named<Test>("testDebugUnitTest").get().classpath
+    mainClass.set("io.github.huyatv.firetv.probe.NetworkProbe")
+    workingDir(rootProject.projectDir)
+    args(providers.gradleProperty("probeRooms").orElse("29385237").get().split(','))
+    providers.gradleProperty("probeReport").orNull?.let { systemProperty("huyatv.probeReport",it) }
+    listOf("https.proxyHost","https.proxyPort","http.proxyHost","http.proxyPort").forEach { key -> System.getProperty(key)?.let { value -> systemProperty(key,value) } }
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 dependencies {
@@ -24,5 +44,7 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:$media3")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.13.2")
+    implementation("com.google.guava:guava:33.3.1-android")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16.1")
 }

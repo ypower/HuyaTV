@@ -4,7 +4,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.net.URI
 import java.net.URLDecoder
-import java.util.Base64
+import com.google.common.io.BaseEncoding
 
 object HuyaParser {
     fun unwrap(value:JsonElement?):JsonElement? {
@@ -90,7 +90,7 @@ object HuyaParser {
             val h=number(v,"sHeight").toInt().takeIf { it>0 } ?: height(label,definition)
             val rawRate=number(v,"iBitrate")
             val rate=if(rawRate>0) (if(rawRate<100_000) rawRate*1000 else rawRate).coerceAtMost(100_000_000).toInt() else when { h<=0->6_000_000; h<=360->600_000; h<=540->1_000_000; h<=720->2_000_000; else->6_000_000 }
-            results+=StreamVariant("vod-${definition}-${results.size}",url,label,rate,URI(url).host,if(url.substringBefore('?').endsWith(".m3u8")) "hls" else "mp4",h)
+            results+=StreamVariant("vod-${definition}-${results.size}",url,label,rate,URI(url).host,if(url.substringBefore('?').endsWith(".m3u8")) "hls" else "mp4",h,rawRate>0)
         }
         check(results.isNotEmpty()) { "没有可公开播放的视频清晰度，可能已删除或需要登录" }
         return results.distinctBy { it.url }
@@ -107,7 +107,7 @@ object HuyaParser {
     }
     fun parseLiveStreams(html:String,uid:String,originalBitrateKbps:Int):List<StreamVariant> {
         val roots=literals(html,"stream").mapNotNull { root ->
-            if(root.isJsonPrimitive) runCatching { JsonParser.parseString(String(Base64.getDecoder().decode(root.asString),Charsets.UTF_8)) }.getOrNull() else root
+            if(root.isJsonPrimitive) runCatching { JsonParser.parseString(String(BaseEncoding.base64().decode(root.asString),Charsets.UTF_8)) }.getOrNull() else root
         }
         val all=roots.flatMap { objects(it).toList() }
         val qualities=all.filter { it.has("iBitRate") && it.has("sDisplayName") }.distinctBy { text(it,"iBitRate") }

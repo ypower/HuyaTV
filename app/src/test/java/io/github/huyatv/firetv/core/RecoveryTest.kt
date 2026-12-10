@@ -1,0 +1,30 @@
+package io.github.huyatv.firetv.core
+import org.junit.Assert.*
+import org.junit.Test
+
+class RecoveryTest {
+    private val a=StreamVariant("a","https://a/v.m3u8","720P",2_000_000,"A","hls",720)
+    private val b=a.copy(id="b",cdn="B",url="https://b/v.m3u8")
+    private val low=a.copy(id="low",label="360P",bitrate=600_000,height=360)
+    @Test fun manualQualityStillAllowsSameQualityCdnRecovery() {
+        val target=RecoveryPolicy.next(listOf(a,b,low),a,setOf("a"),false,ContentKind.VOD,45_000,false)!!
+        assertEquals(b,target.stream); assertEquals(45_000L,target.positionMs); assertFalse(target.playWhenReady)
+    }
+    @Test fun automaticRecoveryCanDowngradeWhenCurrentQualityIsExhausted() {
+        assertEquals(low,RecoveryPolicy.next(listOf(a,b,low),a,setOf("a","b"),true,ContentKind.LOOP,90_000,true)!!.stream)
+        assertNull(RecoveryPolicy.next(listOf(a,b,low),a,setOf("a","b"),false,ContentKind.LOOP,90_000,true))
+    }
+    @Test fun liveRecoveryDoesNotCarryVodSeekPosition() {
+        assertEquals(0L,RecoveryPolicy.next(listOf(a,b),a,setOf("a"),true,ContentKind.LIVE,999_000,true)!!.positionMs)
+    }
+    @Test fun exhaustedEndpointsRequestRefreshInsteadOfRepeatingFailedSource() {
+        assertNull(RecoveryPolicy.next(listOf(a,b),a,setOf("a","b"),true,ContentKind.LIVE,0,true))
+    }
+    @Test fun tokenRefreshRetainsThePreviouslyWorkingCdn() {
+        assertEquals(b,RecoveryPolicy.refreshed(listOf(a,b,low),b,true,100_000_000))
+    }
+    @Test fun missingManualQualityDoesNotSilentlySelectAnotherResolution() {
+        assertNull(RecoveryPolicy.refreshed(listOf(low),a,false,100_000_000))
+        assertEquals(low,RecoveryPolicy.refreshed(listOf(low),a,true,100_000_000))
+    }
+}

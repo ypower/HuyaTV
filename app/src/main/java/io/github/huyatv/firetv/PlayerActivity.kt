@@ -1,0 +1,290 @@
+package io.github.huyatv.firetv
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.graphics.Color
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.*
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.PlayerView
+import androidx.media3.datasource.HttpDataSource
+import io.github.huyatv.firetv.core.*
+import io.github.huyatv.firetv.data.*
+import io.github.huyatv.firetv.playback.*
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+
+@androidx.annotation.OptIn(UnstableApi::class)
+class PlayerActivity:Activity() {
+    private val session=HuyaSession()
+    private val repository=HuyaRepository(session::get)
+    private val executor=Executors.newSingleThreadExecutor()
+    private val handler=Handler(Looper.getMainLooper())
+    private val diagnostics by lazy { Diagnostics(this) }
+    private lateinit var store:RoomStore
+    private lateinit var videoView:PlayerView
+    private lateinit var toolbar:LinearLayout
+    private lateinit var messagePanel:LinearLayout
+    private lateinit var message:TextView
+    private lateinit var spinner:ProgressBar
+    private lateinit var retryButton:Button
+    private lateinit var stats:TextView
+    private lateinit var qualityButton:Button
+    private var engine:PlaybackEngine?=null
+    private var info:RoomInfo?=null
+    private var current:StreamVariant?=null
+    private var input=""
+    private var isVideo=false
+    private var validated=false
+    private var foreground=false
+    private var automatic=true
+    private var showStats=false
+    private var playIntent=true
+    private var position=-1L
+    private var savedSourceId=""
+    private var loading=false
+    private var generation=0
+    private var future:Future<*>?=null
+    private var lastSwitch=0L
+    private var readySince=0L
+    private var lastSaved=0L
+    private var recoveryTicket=0
+    private var recoveryPending=false
+    private var retries=0
+    private var refreshingToken=false
+    private var lastAuthRefresh=-60_000L
+    private val failed=mutableSetOf<String>()
+
+    override fun onCreate(savedInstanceState:Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        store=RoomStore(this); buildUi()
+        automatic=savedInstanceState?.getBoolean("automatic",true) ?: true
+        playIntent=savedInstanceState?.getBoolean("play",true) ?: true
+        position=savedInstanceState?.getLong("position",-1) ?: -1
+        savedSourceId=savedInstanceState?.getString("source").orEmpty()
+        try {
+            isVideo=intent.hasExtra("video")
+            val raw=intent.getStringExtra(if(isVideo) "video" else "room").orEmpty()
+            require(raw.isNotBlank()) { "缺少房间号或回放编号，请返回重新选择。" }
+            input=if(isVideo) Inputs.videoId(raw) else Inputs.room(raw)
+            validated=true
+        } catch(e:Exception) { showError(e.message ?: "播放参数无效") }
+    }
+    private fun buildUi() {
+        val root=FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        videoView=PlayerView(this).apply { keepScreenOn=true; controllerShowTimeoutMs=7000; useController=true }
+        root.addView(videoView,FrameLayout.LayoutParams(-1,-1))
+        toolbar=TvUi.row(this).apply { setBackgroundColor(0xdd0b1020.toInt()); setPadding(TvUi.dp(this@PlayerActivity,16),TvUi.dp(this@PlayerActivity,8),TvUi.dp(this@PlayerActivity,16),TvUi.dp(this@PlayerActivity,8)) }
+        toolbar.addView(TvUi.button(this,"返回") { finish() })
+        qualityButton=TvUi.button(this,"清晰度：自动") { chooseQuality() }; toolbar.addView(qualityButton)
+        toolbar.addView(TvUi.button(this,"线路") { chooseLine() })
+        toolbar.addView(TvUi.button(this,"诊断") { showStats=!showStats; stats.visibility=if(showStats) View.VISIBLE else View.GONE; if(showStats) stats.text=engine?.stats(current,automatic) ?: "尚未开始播放" })
+        toolbar.addView(TvUi.button(this,"错误信息") { AlertDialog.Builder(this).setTitle("最近播放信息").setMessage(diagnostics.recent().ifBlank { "暂无记录" }).setPositiveButton("关闭",null).show() })
+        root.addView(toolbar,FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
+        messagePanel=TvUi.column(this).apply { gravity=Gravity.CENTER; setPadding(TvUi.dp(this@PlayerActivity,20),TvUi.dp(this@PlayerActivity,20),TvUi.dp(this@PlayerActivity,20),TvUi.dp(this@PlayerActivity,20)); background=TvUi.rounded(this@PlayerActivity,0xe6111a2e.toInt()) }
+        spinner=ProgressBar(this); messagePanel.addView(spinner)
+        message=TvUi.label(this,"正在准备播放…",20f).apply { id=R.id.playback_status; gravity=Gravity.CENTER; maxWidth=TvUi.dp(this@PlayerActivity,620) }; messagePanel.addView(message)
+        retryButton=TvUi.button(this,"重试") {
+            retries=0; failed.clear()
+            val ended=engine?.player?.playbackState==Player.STATE_ENDED
+            if(ended) position=0 else rememberPosition()
+            if(validated) loadMetadata(refresh=true,forceSync=ended)
+        }; retryButton.visibility=View.GONE; messagePanel.addView(retryButton)
+        root.addView(messagePanel,FrameLayout.LayoutParams(-2,-2,Gravity.CENTER))
+        stats=TvUi.label(this,"",15f).apply { setPadding(16,10,16,10); setBackgroundColor(0xdd0b1020.toInt()); visibility=View.GONE }
+        root.addView(stats,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.START).apply { leftMargin=TvUi.dp(this@PlayerActivity,16); bottomMargin=TvUi.dp(this@PlayerActivity,110) })
+        videoView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility -> toolbar.visibility=visibility })
+        setContentView(root)
+    }
+    override fun onStart() {
+        super.onStart(); foreground=true
+        if(validated) {
+            retries=0; failed.clear()
+            val room=info; val source=current
+            if(room?.kind==ContentKind.LIVE && source!=null && HuyaSigner.needsRefresh(source.url,System.currentTimeMillis())) loadMetadata(refresh=true)
+            else if(room!=null && source!=null) startSource(source,position.coerceAtLeast(0),playIntent) else loadMetadata()
+            handler.postDelayed(tick,1000)
+        }
+    }
+    private fun loadMetadata(refresh:Boolean=false,forceSync:Boolean=false) {
+        if(!foreground || !validated) return
+        loading=true; refreshingToken=false; recoveryPending=false; recoveryTicket++; generation++; val token=generation
+        future?.cancel(true); session.cancelRequests()
+        showMessage(if(refresh) "正在刷新线路与播放地址…" else "正在获取虎牙播放信息…")
+        val previous=info; val previousSource=current
+        future=executor.submit {
+            val result=runCatching { if(isVideo) repository.loadVideo(input) else repository.loadRoom(input) }
+            runOnUiThread {
+                if(token!=generation || !foreground || isDestroyed) return@runOnUiThread
+                loading=false
+                result.fold(onSuccess={ fresh ->
+                    info=fresh
+                    if(!isVideo) store.add(input,fresh.nickname.ifBlank { fresh.title })
+                    val programmeChanged=previous?.kind==ContentKind.LOOP && previous.videoId!=fresh.videoId
+                    if(position<0 || forceSync || programmeChanged) position=if(fresh.kind==ContentKind.VOD && !forceSync) store.position(fresh.videoId) else fresh.initialPositionMs
+                    val chosen=if(refresh) RecoveryPolicy.refreshed(fresh.streams,previousSource,automatic,engine?.sample()?.bandwidthBps ?: 0)
+                        else fresh.streams.firstOrNull { it.id==savedSourceId } ?: AdaptivePolicy.chooseInitial(fresh.streams,0)
+                    if(chosen==null) { showError("原清晰度已不可用，请重新选择清晰度。"); return@fold }
+                    failed.clear()
+                    diagnostics.record("loaded kind=${fresh.kind} room=${fresh.id} video=${fresh.videoId} variants=${fresh.streams.size}")
+                    startSource(chosen,position,playIntent)
+                },onFailure={ error -> diagnostics.record("metadata: ${error.message}"); showError(error.message ?: "取流失败，请重试") })
+            }
+        }
+    }
+    private fun startSource(source:StreamVariant,startMs:Long,wantsPlay:Boolean) {
+        val room=info ?: return
+        if(!foreground) return
+        recoveryTicket++; recoveryPending=false; refreshingToken=false; current=source; position=startMs; playIntent=wantsPlay
+        lastSwitch=SystemClock.elapsedRealtime(); readySince=0
+        val playback=engine ?: PlaybackEngine(this,{ state->onPlayerState(state) },{ error->
+            diagnostics.record("player error=${error.errorCodeName}: ${error.message}; ${error.cause?.message}")
+            var cause:Throwable?=error; var status=0
+            repeat(8) { val item=cause; if(item is HttpDataSource.InvalidResponseCodeException) status=item.responseCode; cause=item?.cause }
+            val auth=(status==401 || status==403) && SystemClock.elapsedRealtime()-lastAuthRefresh>5_000
+            if(auth) lastAuthRefresh=SystemClock.elapsedRealtime()
+            recover("播放错误 ${error.errorCodeName}",auth)
+        }).also { engine=it; videoView.player=it.player }
+        qualityButton.text="清晰度：${if(automatic) "自动" else source.label}"
+        showMessage("正在播放 ${source.label}…")
+        diagnostics.record("source=${source.cdn}/${source.protocol}/${source.label} position=$startMs")
+        playback.open(room,source,startMs,wantsPlay)
+        videoView.showController()
+    }
+    private fun onPlayerState(state:Int) {
+        if(!foreground) return
+        when(state) {
+            Player.STATE_BUFFERING -> if(!loading && !recoveryPending) showMessage("正在缓冲…")
+            Player.STATE_READY -> {
+                if(recoveryPending) { recoveryTicket++; recoveryPending=false; current?.let { failed.remove(it.id) } }
+                readySince=SystemClock.elapsedRealtime()
+                if(!loading) messagePanel.visibility=View.GONE
+            }
+            Player.STATE_ENDED -> if(info?.kind==ContentKind.LOOP) loadMetadata(refresh=true,forceSync=true) else {
+                info?.let { store.savePosition(it.videoId,0,0) }; showMessage("回放已播放完",fatal=true)
+            }
+        }
+    }
+    private fun rememberPosition() {
+        engine?.let { position=if(info?.kind==ContentKind.LIVE) 0 else it.player.currentPosition.coerceAtLeast(0); playIntent=it.player.playWhenReady }
+    }
+    private fun switchSource(source:StreamVariant) { rememberPosition(); future?.cancel(true); session.cancelRequests(); generation++; loading=false; failed.clear(); retries=0; startSource(source,position.coerceAtLeast(0),playIntent) }
+    private fun recover(reason:String,forceRefresh:Boolean=false) {
+        val playback=engine ?: return; val room=info ?: return; val source=current ?: return
+        if(!foreground || loading || recoveryPending) return
+        rememberPosition(); failed.add(source.id); retries++
+        if(retries>8) { showError("多次尝试后仍无法播放。请查看诊断信息，检查网络后重试。"); return }
+        val lower=AdaptivePolicy.decide(room.streams,source,playback.sample(),lastSwitch,automatic,failed)
+        val target=if(forceRefresh) null else lower ?: RecoveryPolicy.next(room.streams,source,failed,automatic,room.kind,position,playIntent)?.stream
+        recoveryPending=true; val ticket=++recoveryTicket
+        val delay=(retries*1500L).coerceAtMost(15_000)
+        diagnostics.record("recover $retries: $reason; next=${target?.id ?: "refresh"}")
+        showMessage("$reason\n正在${if(target!=null) "更换清晰度或线路" else "刷新播放地址"}（$retries/8）…")
+        handler.postDelayed({
+            if(!foreground || ticket!=recoveryTicket) return@postDelayed
+            recoveryPending=false
+            if(target!=null) startSource(target,position,playIntent) else loadMetadata(refresh=true)
+        },delay)
+    }
+    private fun renewLiveUrl() {
+        val before=current ?: return
+        if(refreshingToken || loading || !foreground) return
+        refreshingToken=true; lastAuthRefresh=SystemClock.elapsedRealtime(); val token=generation
+        future=executor.submit {
+            val result=runCatching { repository.loadRoom(input) }
+            runOnUiThread {
+                if(token!=generation || !foreground || current?.id!=before.id) return@runOnUiThread
+                refreshingToken=false
+                result.fold(onSuccess={ fresh ->
+                    val next=fresh.streams.firstOrNull { it.id==before.id }
+                    if(fresh.kind==ContentKind.LIVE && next!=null && engine?.renew(next)==true) {
+                        info=fresh; current=next; diagnostics.record("renewed live URL without resetting player")
+                    } else { rememberPosition(); loadMetadata(refresh=true,forceSync=true) }
+                },onFailure={ diagnostics.record("background URL refresh: ${it.message}") })
+            }
+        }
+    }
+    private val tick=object:Runnable {
+        override fun run() {
+            if(!foreground) return
+            val playback=engine; val room=info; val source=current; val now=SystemClock.elapsedRealtime()
+            if(playback!=null && room!=null && source!=null) {
+                if(showStats) stats.text=playback.stats(source,automatic)
+                if(playback.player.playWhenReady && !loading && !recoveryPending) {
+                    if(playback.bufferingSince>0 && now-playback.bufferingSince>12_000) recover("缓冲时间较长")
+                    else if(playback.player.isPlaying) {
+                        val next=AdaptivePolicy.decide(room.streams,source,playback.sample(),lastSwitch,automatic,failed)
+                        if(next!=null) { rememberPosition(); startSource(next,position,playIntent) }
+                    }
+                }
+                if(room.kind==ContentKind.LIVE && !loading && !recoveryPending && now-lastAuthRefresh>15_000 && HuyaSigner.needsRefresh(source.url,System.currentTimeMillis())) renewLiveUrl()
+                if(playback.player.isPlaying && readySince>0 && now-readySince>120_000) { failed.clear(); retries=0 }
+                if(now-lastSaved>10_000) {
+                    lastSaved=now
+                    if(room.kind==ContentKind.VOD) store.savePosition(room.videoId,playback.player.currentPosition,playback.player.duration)
+                    if(showStats) diagnostics.record(playback.stats(source,automatic))
+                }
+            }
+            handler.postDelayed(this,1000)
+        }
+    }
+    private fun chooseQuality() {
+        val room=info ?: return
+        val options=room.streams.sortedByDescending { it.bitrate }.distinctBy { it.bitrate }
+        val labels=(listOf("自动（优先流畅）")+options.map { it.label }).toTypedArray()
+        val selected=if(automatic) 0 else options.indexOfFirst { it.bitrate==current?.bitrate }+1
+        AlertDialog.Builder(this).setTitle("清晰度").setSingleChoiceItems(labels,selected) { dialog,index ->
+            dialog.dismiss(); automatic=index==0
+            val chosen=if(automatic) AdaptivePolicy.chooseInitial(room.streams,engine?.sample()?.bandwidthBps ?: 0) else {
+                val quality=options[index-1]
+                room.streams.firstOrNull { it.bitrate==quality.bitrate && it.cdn==current?.cdn && it.protocol=="hls" } ?: quality
+            }
+            switchSource(chosen)
+        }.setNegativeButton("取消",null).show()
+    }
+    private fun chooseLine() {
+        val source=current ?: return
+        val lines=info?.streams?.filter { it.bitrate==source.bitrate }.orEmpty()
+        AlertDialog.Builder(this).setTitle("当前清晰度的可用线路").setSingleChoiceItems(lines.map { "${it.cdn} / ${it.protocol.uppercase()}" }.toTypedArray(),lines.indexOfFirst { it.id==source.id }) { dialog,index -> dialog.dismiss(); switchSource(lines[index]) }.setNegativeButton("取消",null).show()
+    }
+    private fun showMessage(text:String,fatal:Boolean=false) {
+        message.text=text; spinner.visibility=if(fatal) View.GONE else View.VISIBLE
+        retryButton.visibility=if(fatal) View.VISIBLE else View.GONE; messagePanel.visibility=View.VISIBLE
+        if(fatal) { toolbar.visibility=View.VISIBLE; retryButton.requestFocus() }
+    }
+    private fun showError(text:String) { loading=false; recoveryTicket++; recoveryPending=false; engine?.player?.stop(); showMessage(text,true) }
+    override fun onKeyDown(keyCode:Int,event:KeyEvent):Boolean {
+        when(keyCode) {
+            KeyEvent.KEYCODE_MENU -> { chooseQuality(); return true }
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,KeyEvent.KEYCODE_MEDIA_PLAY,KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                val player=engine?.player
+                playIntent=when(keyCode) { KeyEvent.KEYCODE_MEDIA_PLAY->true; KeyEvent.KEYCODE_MEDIA_PAUSE->false; else->!(player?.playWhenReady ?: playIntent) }
+                if(player!=null) player.playWhenReady=playIntent
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_UP -> if(!videoView.isControllerFullyVisible) { videoView.showController(); qualityButton.requestFocus(); return true }
+        }
+        return super.onKeyDown(keyCode,event)
+    }
+    override fun onSaveInstanceState(outState:Bundle) { rememberPosition(); outState.putLong("position",position); outState.putBoolean("play",playIntent); outState.putBoolean("automatic",automatic); outState.putString("source",current?.id ?: savedSourceId); super.onSaveInstanceState(outState) }
+    override fun onStop() {
+        foreground=false; generation++; recoveryTicket++; recoveryPending=false; loading=false; refreshingToken=false
+        handler.removeCallbacksAndMessages(null); future?.cancel(true); session.cancelRequests(); rememberPosition()
+        val room=info; val playback=engine
+        if(room?.kind==ContentKind.VOD && playback!=null) store.savePosition(room.videoId,position,playback.player.duration)
+        videoView.player=null; engine=null; playback?.release()
+        super.onStop()
+    }
+    override fun onDestroy() { session.close(); executor.shutdownNow(); super.onDestroy() }
+}

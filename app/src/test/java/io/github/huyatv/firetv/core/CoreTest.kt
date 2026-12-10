@@ -77,4 +77,24 @@ class CoreTest {
         assertNull(AdaptivePolicy.decide(listOf(high,mid,low),low,PlaybackSample(30_000,25_000,10_000_000,false),0,true))
         assertEquals(mid,AdaptivePolicy.decide(listOf(high,mid,low),low,PlaybackSample(90_000,25_000,10_000_000,false),0,true))
     }
+    @Test fun unknownBitrateDoesNotTriggerSpeculativeQualityUpgrade() {
+        assertNull(AdaptivePolicy.decide(listOf(low,high.copy(knownBitrate=false)),low,PlaybackSample(90_000,25_000,100_000_000,false),0,true))
+    }
+    @Test fun publicWebSignatureDefaultsToProtocol100AndKeepsIssuedExpiration() {
+        val query=HuyaSigner.sign("fm=cHJlZml4XyQwXyQxXyQyXyQz&ctype=huya_live&wsTime=6553f164&fs=test","stream",42,1_700_000_000_000)
+        assertTrue(query.contains("t=100")); assertTrue(query.contains("u=10752"))
+        assertTrue(query.contains("wsTime=6553f164")); assertTrue(query.contains("wsSecret=3e4f510de48e0583028cf3ea10350385"))
+    }
+    @Test fun failedQualityIsNotSelectedAgainByAdaptiveDowngrade() {
+        assertNull(AdaptivePolicy.decide(listOf(low,mid),mid,PlaybackSample(90_000,1000,900_000,true),0,true,setOf("low")))
+    }
+    @Test fun urlRenewalIsRequestedBeforeServerExpirationOnlyForSignedStreams() {
+        assertTrue(HuyaSigner.needsRefresh("https://cdn.huya.com/live.m3u8?wsTime=6553f164",1_700_000_071_000))
+        assertFalse(HuyaSigner.needsRefresh("https://cdn.huya.com/live.m3u8?wsTime=6553f164",1_700_000_000_000))
+        assertFalse(HuyaSigner.needsRefresh("https://cdn.huya.com/vod.m3u8",1_700_000_071_000))
+    }
+    @Test fun liveUpgradesUseAchievableBufferWithinTheLiveWindow() {
+        assertEquals(mid,AdaptivePolicy.decide(listOf(low,mid),low,PlaybackSample(90_000,9_000,10_000_000,false,true),0,true))
+        assertNull(AdaptivePolicy.decide(listOf(low,mid),low,PlaybackSample(90_000,3_000,10_000_000,false,true),0,true))
+    }
 }
