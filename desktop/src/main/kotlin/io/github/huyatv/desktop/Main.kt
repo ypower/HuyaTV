@@ -64,8 +64,12 @@ class DesktopApp @JvmOverloads constructor(private val store:FavoritesStore,priv
     }
 
     fun show() {
+        val workArea=GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
+        val initialWidth=minOf(1360,workArea.width);val initialHeight=minOf(900,workArea.height)
         frame=JFrame("虎牙 TV · Windows x64 · ${ReleaseInfo.versionName}").apply {
-            defaultCloseOperation=WindowConstants.DO_NOTHING_ON_CLOSE; contentPane=root; minimumSize=Dimension(900,650); setSize(1360,900); setLocationRelativeTo(null)
+            defaultCloseOperation=WindowConstants.DO_NOTHING_ON_CLOSE;contentPane=root
+            minimumSize=Dimension(minOf(900,workArea.width),minOf(650,workArea.height))
+            setBounds(workArea.x+(workArea.width-initialWidth)/2,workArea.y+(workArea.height-initialHeight)/2,initialWidth,initialHeight)
             iconImage=DesktopApp::class.java.getResource("/icon.png")?.let { ImageIO.read(it) }
             addWindowListener(object:WindowAdapter() {
                 override fun windowClosing(e:WindowEvent) {close();dispose();kotlin.system.exitProcess(0)}
