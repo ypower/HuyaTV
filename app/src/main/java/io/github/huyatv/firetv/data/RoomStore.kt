@@ -5,6 +5,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 data class SavedRoom(val id:String,val name:String)
 class RoomStore(context:Context) {
+    @Synchronized fun updateSavedName(id:String,name:String) {
+        if(name.isBlank()) return
+        val saved=rooms()
+        if(saved.any { it.id==id }) putRooms(saved.map { if(it.id==id) it.copy(name=name) else it })
+    }
     private val prefs=context.getSharedPreferences("huya_tv",Context.MODE_PRIVATE)
     init { if(!prefs.getBoolean("initialized",false)) { prefs.edit().putBoolean("initialized",true).putString("rooms","[{\"id\":\"29385237\",\"name\":\"示例房间\"}]").apply() } }
     @Synchronized fun rooms():List<SavedRoom> = runCatching {

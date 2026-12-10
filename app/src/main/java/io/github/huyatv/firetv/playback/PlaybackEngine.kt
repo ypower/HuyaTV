@@ -29,7 +29,7 @@ import java.net.URI
 import java.util.concurrent.atomic.AtomicReference
 
 @androidx.annotation.OptIn(UnstableApi::class)
-class PlaybackEngine(context:Context,private val onState:(Int)->Unit,private val onError:(PlaybackException)->Unit) {
+class PlaybackEngine(context:Context,private val onState:(Int)->Unit,private val onError:(PlaybackException)->Unit,private val onPlayIntent:(Boolean)->Unit,private val onSeek:(Long)->Unit) {
     private val app=context.applicationContext
     private val meter=DefaultBandwidthMeter.Builder(app).setInitialBitrateEstimate(1_500_000L).build()
     private val sourceFactory=OkHttpDataSource.Factory(HuyaHttp.mediaClient).setUserAgent(HuyaHttp.USER_AGENT).setTransferListener(meter)
@@ -58,7 +58,6 @@ class PlaybackEngine(context:Context,private val onState:(Int)->Unit,private val
         .setMediaSourceFactory(DefaultMediaSourceFactory(app).setDataSourceFactory(renewingFactory))
         .setBandwidthMeter(meter).setTrackSelector(selector).setLoadControl(loadControl)
         .setSeekBackIncrementMs(15_000).setSeekForwardIncrementMs(15_000).build()
-    var bufferingSince=0L; private set
     private var released=false
     private var live=false
     private var decoderName="等待解码器"
@@ -73,10 +72,13 @@ class PlaybackEngine(context:Context,private val onState:(Int)->Unit,private val
         player.addListener(object:Player.Listener {
             override fun onPlaybackStateChanged(state:Int) {
                 if(released) return
-                if(state==Player.STATE_BUFFERING) { if(bufferingSince==0L) bufferingSince=SystemClock.elapsedRealtime() } else bufferingSince=0
                 onState(state)
             }
             override fun onPlayerError(error:PlaybackException) { if(!released) onError(error) }
+            override fun onPlayWhenReadyChanged(playWhenReady:Boolean,reason:Int) { if(!released) onPlayIntent(playWhenReady) }
+            override fun onPositionDiscontinuity(oldPosition:Player.PositionInfo,newPosition:Player.PositionInfo,reason:Int) {
+                if(!released && (reason==Player.DISCONTINUITY_REASON_SEEK || reason==Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT)) onSeek(newPosition.positionMs.coerceAtLeast(0))
+            }
         })
     }
     fun open(room:RoomInfo,source:StreamVariant,positionMs:Long,playWhenReady:Boolean) {
@@ -95,7 +97,7 @@ class PlaybackEngine(context:Context,private val onState:(Int)->Unit,private val
         val old=lease.get() ?: return false
         val original=URI(old.original); val fresh=URI(source.url)
         if(original.scheme!=fresh.scheme || original.rawAuthority!=fresh.rawAuthority || original.rawPath!=fresh.rawPath) return false
-        lease.set(Lease(old.original,source.url)); return true
+        lease.set(Lease(old.renewed,source.url)); return true
     }
     fun sample()=PlaybackSample(SystemClock.elapsedRealtime(),player.totalBufferedDuration.coerceAtLeast(0),meter.bitrateEstimate.coerceAtLeast(0),player.playbackState==Player.STATE_BUFFERING,live)
     fun stats(source:StreamVariant?,automatic:Boolean):String {

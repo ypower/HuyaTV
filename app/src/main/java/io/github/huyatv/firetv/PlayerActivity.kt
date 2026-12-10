@@ -21,6 +21,7 @@ import io.github.huyatv.firetv.data.*
 import io.github.huyatv.firetv.playback.*
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.net.URI
 
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlayerActivity:Activity() {
@@ -47,7 +48,10 @@ class PlayerActivity:Activity() {
     private var foreground=false
     private var automatic=true
     private var showStats=false
-    private var playIntent=true
+    private val coordinator=PlaybackCoordinator()
+    private var playIntent:Boolean
+        get()=coordinator.playWhenReady
+        set(value) { coordinator.playIntentChanged(value,SystemClock.elapsedRealtime()) }
     private var position=-1L
     private var savedSourceId=""
     private var loading=false
@@ -58,7 +62,7 @@ class PlayerActivity:Activity() {
     private var lastSaved=0L
     private var recoveryTicket=0
     private var recoveryPending=false
-    private var retries=0
+    private val retries:Int get()=coordinator.recoveryAttempts
     private var refreshingToken=false
     private var lastAuthRefresh=-60_000L
     private val failed=mutableSetOf<String>()
@@ -96,7 +100,7 @@ class PlayerActivity:Activity() {
         spinner=ProgressBar(this); messagePanel.addView(spinner)
         message=TvUi.label(this,"正在准备播放…",20f).apply { id=R.id.playback_status; gravity=Gravity.CENTER; maxWidth=TvUi.dp(this@PlayerActivity,620) }; messagePanel.addView(message)
         retryButton=TvUi.button(this,"重试") {
-            retries=0; failed.clear()
+            coordinator.resetRecovery(); failed.clear()
             val ended=engine?.player?.playbackState==Player.STATE_ENDED
             if(ended) position=0 else rememberPosition()
             if(validated) loadMetadata(refresh=true,forceSync=ended)
@@ -110,10 +114,10 @@ class PlayerActivity:Activity() {
     override fun onStart() {
         super.onStart(); foreground=true
         if(validated) {
-            retries=0; failed.clear()
+            coordinator.resetRecovery(); failed.clear()
             val room=info; val source=current
             if(room?.kind==ContentKind.LIVE && source!=null && HuyaSigner.needsRefresh(source.url,System.currentTimeMillis())) loadMetadata(refresh=true)
-            else if(room!=null && source!=null) startSource(source,position.coerceAtLeast(0),playIntent) else loadMetadata()
+            else if(room!=null && source!=null) startSource(source,position.coerceAtLeast(0)) else loadMetadata()
             handler.postDelayed(tick,1000)
         }
     }
@@ -129,41 +133,46 @@ class PlayerActivity:Activity() {
                 if(token!=generation || !foreground || isDestroyed) return@runOnUiThread
                 loading=false
                 result.fold(onSuccess={ fresh ->
+                    if(previous!=null && engine!=null && !forceSync) rememberPosition()
                     info=fresh
-                    if(!isVideo) store.add(input,fresh.nickname.ifBlank { fresh.title })
-                    val programmeChanged=previous?.kind==ContentKind.LOOP && previous.videoId!=fresh.videoId
+                    if(!isVideo) store.updateSavedName(input,fresh.nickname.ifBlank { fresh.title })
+                    val programmeChanged=previous!=null && (previous.kind!=fresh.kind || previous.videoId!=fresh.videoId)
                     if(position<0 || forceSync || programmeChanged) position=if(fresh.kind==ContentKind.VOD && !forceSync) store.position(fresh.videoId) else fresh.initialPositionMs
-                    val chosen=if(refresh) RecoveryPolicy.refreshed(fresh.streams,previousSource,automatic,engine?.sample()?.bandwidthBps ?: 0)
+                    val chosen=if(refresh) RecoveryPolicy.refreshed(fresh.streams,previousSource,automatic,engine?.sample()?.bandwidthBps ?: 0,programmeChanged)
                         else fresh.streams.firstOrNull { it.id==savedSourceId } ?: AdaptivePolicy.chooseInitial(fresh.streams,0)
                     if(chosen==null) { showError("原清晰度已不可用，请重新选择清晰度。"); return@fold }
-                    failed.clear()
+                    if(!refresh || programmeChanged) failed.clear()
                     diagnostics.record("loaded kind=${fresh.kind} room=${fresh.id} video=${fresh.videoId} variants=${fresh.streams.size}")
-                    startSource(chosen,position,playIntent)
+                    startSource(chosen,position)
                 },onFailure={ error -> diagnostics.record("metadata: ${error.message}"); showError(error.message ?: "取流失败，请重试") })
             }
         }
     }
-    private fun startSource(source:StreamVariant,startMs:Long,wantsPlay:Boolean) {
+    private fun startSource(source:StreamVariant,startMs:Long) {
         val room=info ?: return
         if(!foreground) return
-        recoveryTicket++; recoveryPending=false; refreshingToken=false; current=source; position=startMs; playIntent=wantsPlay
+        val target=coordinator.target(source,room.kind,startMs)
+        recoveryTicket++; recoveryPending=false; refreshingToken=false; current=source; position=target.positionMs
         lastSwitch=SystemClock.elapsedRealtime(); readySince=0
+        coordinator.sourceOpened(lastSwitch)
         val playback=engine ?: PlaybackEngine(this,{ state->onPlayerState(state) },{ error->
             diagnostics.record("player error=${error.errorCodeName}: ${error.message}; ${error.cause?.message}")
             var cause:Throwable?=error; var status=0
             repeat(8) { val item=cause; if(item is HttpDataSource.InvalidResponseCodeException) status=item.responseCode; cause=item?.cause }
-            val auth=(status==401 || status==403) && SystemClock.elapsedRealtime()-lastAuthRefresh>5_000
+            val sourceKey=current?.let { it.id+"|"+URI(it.url).rawPath }.orEmpty()
+            val auth=(status==401 || status==403) && !loading && !recoveryPending && coordinator.allowAuthRefresh(sourceKey)
             if(auth) lastAuthRefresh=SystemClock.elapsedRealtime()
             recover("播放错误 ${error.errorCodeName}",auth)
-        }).also { engine=it; videoView.player=it.player }
+        },{ wantsPlay->playIntent=wantsPlay },{ newPosition->position=newPosition; coordinator.intentionalSeek(SystemClock.elapsedRealtime()) }).also { engine=it; videoView.player=it.player }
         qualityButton.text="清晰度：${if(automatic) "自动" else source.label}"
         showMessage("正在播放 ${source.label}…")
         diagnostics.record("source=${source.cdn}/${source.protocol}/${source.label} position=$startMs")
-        playback.open(room,source,startMs,wantsPlay)
+        playback.open(room,source,target.positionMs,target.playWhenReady)
         videoView.showController()
     }
     private fun onPlayerState(state:Int) {
         if(!foreground) return
+        coordinator.phaseChanged(when(state) { Player.STATE_BUFFERING->PlaybackPhase.BUFFERING; Player.STATE_READY->PlaybackPhase.READY; Player.STATE_ENDED->PlaybackPhase.ENDED; else->PlaybackPhase.IDLE },SystemClock.elapsedRealtime())
         when(state) {
             Player.STATE_BUFFERING -> if(!loading && !recoveryPending) showMessage("正在缓冲…")
             Player.STATE_READY -> {
@@ -171,22 +180,21 @@ class PlayerActivity:Activity() {
                 readySince=SystemClock.elapsedRealtime()
                 if(!loading) messagePanel.visibility=View.GONE
             }
-            Player.STATE_ENDED -> if(info?.kind==ContentKind.LOOP) loadMetadata(refresh=true,forceSync=true) else {
+            Player.STATE_ENDED -> if(info?.let { coordinator.afterEnd(it.kind) }==EndAction.REFRESH_ROOM) recover("直播或轮播流已结束，正在更新",forceRefresh=true,forceSync=true) else {
                 info?.let { store.savePosition(it.videoId,0,0) }; showMessage("回放已播放完",fatal=true)
             }
         }
     }
     private fun rememberPosition() {
-        engine?.let { position=if(info?.kind==ContentKind.LIVE) 0 else it.player.currentPosition.coerceAtLeast(0); playIntent=it.player.playWhenReady }
+        engine?.let { position=if(info?.kind==ContentKind.LIVE) 0 else it.player.currentPosition.coerceAtLeast(0) }
     }
-    private fun switchSource(source:StreamVariant) { rememberPosition(); future?.cancel(true); session.cancelRequests(); generation++; loading=false; failed.clear(); retries=0; startSource(source,position.coerceAtLeast(0),playIntent) }
-    private fun recover(reason:String,forceRefresh:Boolean=false) {
+    private fun switchSource(source:StreamVariant) { rememberPosition(); future?.cancel(true); session.cancelRequests(); generation++; loading=false; failed.clear(); coordinator.resetRecovery(); startSource(source,position.coerceAtLeast(0)) }
+    private fun recover(reason:String,forceRefresh:Boolean=false,forceSync:Boolean=false,preferLower:Boolean=false) {
         val playback=engine ?: return; val room=info ?: return; val source=current ?: return
         if(!foreground || loading || recoveryPending) return
-        rememberPosition(); failed.add(source.id); retries++
-        if(retries>8) { showError("多次尝试后仍无法播放。请查看诊断信息，检查网络后重试。"); return }
-        val lower=AdaptivePolicy.decide(room.streams,source,playback.sample(),lastSwitch,automatic,failed)
-        val target=if(forceRefresh) null else lower ?: RecoveryPolicy.next(room.streams,source,failed,automatic,room.kind,position,playIntent)?.stream
+        rememberPosition(); failed.add(source.id)
+        if(!coordinator.beginRecovery()) { showError("多次尝试后仍无法播放。请查看诊断信息，检查网络后重试。"); return }
+        val target=if(forceRefresh) null else RecoveryPolicy.next(room.streams,source,failed,automatic,room.kind,position,playIntent,preferLower)?.stream
         recoveryPending=true; val ticket=++recoveryTicket
         val delay=(retries*1500L).coerceAtMost(15_000)
         diagnostics.record("recover $retries: $reason; next=${target?.id ?: "refresh"}")
@@ -194,7 +202,8 @@ class PlayerActivity:Activity() {
         handler.postDelayed({
             if(!foreground || ticket!=recoveryTicket) return@postDelayed
             recoveryPending=false
-            if(target!=null) startSource(target,position,playIntent) else loadMetadata(refresh=true)
+            rememberPosition()
+            if(target!=null) startSource(target,position) else loadMetadata(refresh=true,forceSync=forceSync)
         },delay)
     }
     private fun renewLiveUrl() {
@@ -222,14 +231,16 @@ class PlayerActivity:Activity() {
             if(playback!=null && room!=null && source!=null) {
                 if(showStats) stats.text=playback.stats(source,automatic)
                 if(playback.player.playWhenReady && !loading && !recoveryPending) {
-                    if(playback.bufferingSince>0 && now-playback.bufferingSince>12_000) recover("缓冲时间较长")
+                    val bufferStart=coordinator.bufferingSince
+                    if(coordinator.frequentStalls(now,lastSwitch)) recover("短时间内多次缓冲",preferLower=true)
+                    else if(bufferStart!=null && now-bufferStart>12_000) recover("缓冲时间较长",preferLower=true)
                     else if(playback.player.isPlaying) {
                         val next=AdaptivePolicy.decide(room.streams,source,playback.sample(),lastSwitch,automatic,failed)
-                        if(next!=null) { rememberPosition(); startSource(next,position,playIntent) }
+                        if(next!=null) { rememberPosition(); startSource(next,position) }
                     }
                 }
                 if(room.kind==ContentKind.LIVE && !loading && !recoveryPending && now-lastAuthRefresh>15_000 && HuyaSigner.needsRefresh(source.url,System.currentTimeMillis())) renewLiveUrl()
-                if(playback.player.isPlaying && readySince>0 && now-readySince>120_000) { failed.clear(); retries=0 }
+                if(playback.player.isPlaying && readySince>0 && now-readySince>120_000) { failed.clear(); coordinator.resetRecovery() }
                 if(now-lastSaved>10_000) {
                     lastSaved=now
                     if(room.kind==ContentKind.VOD) store.savePosition(room.videoId,playback.player.currentPosition,playback.player.duration)
@@ -267,6 +278,13 @@ class PlayerActivity:Activity() {
     override fun onKeyDown(keyCode:Int,event:KeyEvent):Boolean {
         when(keyCode) {
             KeyEvent.KEYCODE_MENU -> { chooseQuality(); return true }
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                if(info?.kind!=ContentKind.LIVE) {
+                    coordinator.intentionalSeek(SystemClock.elapsedRealtime())
+                    if(keyCode==KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) engine?.player?.seekForward() else engine?.player?.seekBack()
+                }
+                return true
+            }
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,KeyEvent.KEYCODE_MEDIA_PLAY,KeyEvent.KEYCODE_MEDIA_PAUSE -> {
                 val player=engine?.player
                 playIntent=when(keyCode) { KeyEvent.KEYCODE_MEDIA_PLAY->true; KeyEvent.KEYCODE_MEDIA_PAUSE->false; else->!(player?.playWhenReady ?: playIntent) }

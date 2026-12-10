@@ -18,4 +18,12 @@ class AuthUrlTest {
     @Test fun aDifferentBroadcastPathRequiresAnExplicitPlayerRestart() {
         assertEquals(original,AuthUrlRewriter.rewrite(original,original,renewed.replace("room.m3u8","new-room.m3u8")))
     }
+    @Test fun routedHuyaSegmentRenewsMatchingLeaseAndKeepsExtinfAndRatio() {
+        val old="https://al.hls.huya.com/src/123-456-789.m3u8?wsSecret=old&wsTime=1&seqid=10&ratio=2000"
+        val fresh=old.replace("wsSecret=old","wsSecret=new").replace("wsTime=1","wsTime=2").replace("seqid=10","seqid=20")
+        val segment="https://al.hls.huya.com/src/al.rtmp.huya.com_123-456-789_2000-1768000000.ts?wsSecret=old&wsTime=1&seqid=10&ratio=2000&EXTINF=6.000"
+        assertEquals(segment.replace("wsSecret=old","wsSecret=new").replace("wsTime=1","wsTime=2").replace("seqid=10","seqid=20"),AuthUrlRewriter.rewrite(segment,old,fresh))
+        assertEquals(segment.replace("wsSecret=old","wsSecret=unrelated"),AuthUrlRewriter.rewrite(segment.replace("wsSecret=old","wsSecret=unrelated"),old,fresh))
+        assertEquals(segment.replace("123-456-789","123-456-780"),AuthUrlRewriter.rewrite(segment.replace("123-456-789","123-456-780"),old,fresh))
+    }
 }

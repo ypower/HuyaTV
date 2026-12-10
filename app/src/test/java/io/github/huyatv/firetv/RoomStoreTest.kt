@@ -23,4 +23,12 @@ class RoomStoreTest {
         store.savePosition("99",90_000,600_000); assertEquals(90_000L,store.position("99"))
         store.savePosition("99",590_000,600_000); assertEquals(0L,store.position("99"))
     }
+    @Test fun browsingDoesNotCreateFavoritesOrEvictExplicitSavedRooms() {
+        val store=RoomStore(RuntimeEnvironment.getApplication())
+        store.rooms().forEach { store.remove(it.id) }
+        repeat(30) { store.add((100+it).toString(),"收藏$it") }
+        repeat(40) { store.updateSavedName((1000+it).toString(),"浏览$it") }
+        assertEquals(30,store.rooms().size); assertTrue(store.rooms().any { it.id=="100" })
+        store.updateSavedName("100","新名称"); assertEquals("新名称",store.rooms().first { it.id=="100" }.name)
+    }
 }

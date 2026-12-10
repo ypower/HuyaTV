@@ -12,7 +12,15 @@ object AuthUrlRewriter {
         if(r.scheme!=o.scheme || r.rawAuthority!=o.rawAuthority || o.scheme!=n.scheme || o.rawAuthority!=n.rawAuthority || o.rawPath!=n.rawPath) return@runCatching request
         val old=parts(r); val fresh=parts(n)
         val root=r.rawPath==o.rawPath
-        if(!root && !(r.rawPath.startsWith(o.rawPath.substringBeforeLast('.')+"_") && old.containsKey("wsSecret") && old.containsKey("wsTime"))) return@runCatching request
+        if(!root) {
+            val source=parts(o)
+            val stem=o.rawPath.substringAfterLast('/').substringBeforeLast('.')
+            val file=r.rawPath.substringAfterLast('/')
+            val route=file.substringBefore('_')
+            val routed=route.matches(Regex("[A-Za-z0-9.-]+\\.huya\\.com")) && file.substringAfter('_',"").startsWith(stem+"_")
+            val sameStream=r.rawPath.substringBeforeLast('/')==o.rawPath.substringBeforeLast('/') && (file.startsWith(stem+"_") || routed)
+            if(!sameStream || !old.containsKey("wsSecret") || !old.containsKey("wsTime") || old["wsSecret"]!=source["wsSecret"] || old["wsTime"]!=source["wsTime"]) return@runCatching request
+        }
         val merged=if(root) fresh.apply { old.forEach { (key,value)->if(key !in auth && key !in this) put(key,value) } } else old.apply { auth.forEach { key -> fresh[key]?.let { put(key,it) } ?: remove(key) } }
         val prefix=request.substringBefore('#').substringBefore('?')
         prefix+(if(merged.isEmpty()) "" else "?"+merged.values.joinToString("&"))+(r.rawFragment?.let { "#$it" } ?: "")

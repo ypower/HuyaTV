@@ -27,4 +27,14 @@ class RecoveryTest {
         assertNull(RecoveryPolicy.refreshed(listOf(low),a,false,100_000_000))
         assertEquals(low,RecoveryPolicy.refreshed(listOf(low),a,true,100_000_000))
     }
+    @Test fun newLiveProgrammeCanStartAboveTheOldLoopBitrateInAutomaticMode() {
+        val newLive=a.copy(id="new-live",bitrate=1_200_000)
+        assertEquals(newLive,RecoveryPolicy.refreshed(listOf(newLive),low,true,0,true))
+        assertNull(RecoveryPolicy.refreshed(listOf(newLive),low,false,0,true))
+    }
+    @Test fun repeatedStallsDowngradeEvenWithOptimisticBandwidthAndSwapCdnAtMinimumQuality() {
+        assertEquals(low,RecoveryPolicy.next(listOf(a,b,low),a,setOf("a"),true,ContentKind.LIVE,0,true,true)!!.stream)
+        val alternate=low.copy(id="low-b",cdn="B")
+        assertEquals(alternate,RecoveryPolicy.next(listOf(low,alternate),low,setOf("low"),true,ContentKind.LIVE,0,true,true)!!.stream)
+    }
 }
