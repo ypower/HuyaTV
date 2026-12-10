@@ -1,0 +1,22 @@
+package io.github.huyatv.firetv.core
+object AdaptivePolicy {
+    private fun ladder(streams:List<StreamVariant>)=streams.sortedWith(compareBy<StreamVariant> { it.bitrate.coerceAtLeast(1) }.thenBy { if(it.protocol=="hls") 0 else 1 }).distinctBy { it.bitrate }
+    fun chooseInitial(streams:List<StreamVariant>,bandwidthBps:Long):StreamVariant {
+        require(streams.isNotEmpty()) { "没有可用播放源" }
+        val budget=if(bandwidthBps>0) (bandwidthBps*0.65).toLong() else 2_500_000L
+        val candidates=ladder(streams)
+        return candidates.lastOrNull { it.bitrate<=budget && (bandwidthBps>0 || it.height<=720) } ?: candidates.first()
+    }
+    fun decide(streams:List<StreamVariant>,current:StreamVariant,sample:PlaybackSample,lastSwitchMs:Long,automatic:Boolean):StreamVariant? {
+        if(!automatic || sample.nowMs-lastSwitchMs<10_000) return null
+        val options=ladder(streams)
+        if(sample.bufferedMs<5_000 && (sample.buffering || sample.bandwidthBps in 1 until (current.bitrate*1.3).toLong())) {
+            val lower=options.filter { it.bitrate<current.bitrate }
+            return lower.lastOrNull { sample.bandwidthBps>0 && it.bitrate<sample.bandwidthBps*0.65 } ?: lower.firstOrNull()
+        }
+        if(!sample.buffering && sample.nowMs-lastSwitchMs>=60_000 && sample.bufferedMs>=20_000) {
+            return options.firstOrNull { it.bitrate>current.bitrate && it.bitrate<sample.bandwidthBps*0.60 }
+        }
+        return null
+    }
+}
