@@ -1,6 +1,8 @@
 # 虎牙 TV · Fire TV 测试版
 
-为 Fire TV / Android TV 重建的原生客户端，包名 `io.github.huyatv.firetv`，版本 `1.0.0-test1`。只包含虎牙房间、直播、房间轮播、历史回放与收藏，不包含斗鱼和 B 站功能。
+为 Fire TV / Android TV 重建的原生客户端，包名 `io.github.huyatv.firetv`，版本 `1.0.0-test2`。只包含虎牙房间、直播、房间轮播、历史回放与收藏，不包含斗鱼和 B 站功能。
+
+本版加入原创虎头播放图标、Android 自适应图标和 16:9 电视横幅，详见 [图标资源](docs/branding.md)。
 
 ## 使用
 
