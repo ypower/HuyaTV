@@ -46,7 +46,7 @@ object HuyaAccountParser {
         val flag = root.text("isLogined")
         val uid = root.text("uid")
         if (flag !in listOf("true", "1") || uid.toLongOrNull()?.let { it > 0 } != true) return null
-        return HuyaAccount(uid, root.text("userNick").ifBlank { root.text("userName").ifBlank { "虎牙用户" } }, root.text("userLogo"))
+        return HuyaAccount(uid, root.text("userNick").ifBlank { "虎牙用户" }, root.text("userLogo"))
     }
 
     private fun response(text: String): JsonObject {
@@ -75,6 +75,25 @@ data class HuyaFollowingPage(val items: List<HuyaFollow>, val total: Int, val pa
 
 /** Minimal JCE/WUP v3 codec for the official website's read-only following method. */
 object HuyaWupCodec {
+    fun encodeProfile(viewerUid:Long,targetUid:Long,guid:String,cookies:String,requestId:Int=1):ByteArray {
+        val user=Writer().apply {number(0,viewerUid);string(1,guid);string(2,"");string(3,"webh5&1.0.0&huya");string(4,cookies);number(5,0);string(6,"");string(7,"")}.bytes()
+        val request=Writer().apply {structure(0,Writer().apply {structure(0,user);number(1,targetUid)}.bytes())}.bytes()
+        val params=Writer().apply {byteMap(0,mapOf("tReq" to request))}.bytes()
+        val packet=Writer().apply {number(1,3);number(2,0);number(3,0);number(4,requestId.toLong());string(5,"huyauserui");string(6,"getUserProfile");binary(7,params);number(8,15000);emptyMap(9);emptyMap(10)}.bytes()
+        return ByteBuffer.allocate(packet.size+4).putInt(packet.size+4).put(packet).array()
+    }
+    fun decodeProfile(bytes:ByteArray):HuyaAccount {
+        if(bytes.size<4 || ByteBuffer.wrap(bytes).int!=bytes.size)throw IOException("虎牙资料响应长度无效")
+        val envelope=Reader(bytes.copyOfRange(4,bytes.size)).fields()
+        val params=Reader(envelope[7] as? ByteArray ?: throw IOException("虎牙资料为空")).fields()[0] as? Map<*,*> ?: throw IOException("虎牙资料格式无效")
+        (params[""] as? ByteArray)?.let {if(Reader(it).fields()[0]!=0L)throw IOException("虎牙资料暂不可用")}
+        val response=Reader(params["tRsp"] as? ByteArray ?: throw IOException("虎牙资料缺失")).fields()[0] as? Map<*,*> ?: throw IOException("虎牙资料格式无效")
+        val profile=response[0] as? Map<*,*> ?: throw IOException("虎牙资料缺失")
+        val user=profile[0] as? Map<*,*> ?: throw IOException("虎牙昵称缺失")
+        val uid=(user[0] as? Long)?.takeIf {it>0}?.toString() ?: throw IOException("虎牙账号无效")
+        val nick=(user[1] as? String)?.takeIf {it.isNotBlank()} ?: throw IOException("虎牙昵称尚未提供")
+        return HuyaAccount(uid,nick,(user[2] as? String).orEmpty())
+    }
     fun encodeFollowing(uid: Long, guid: String, cookies: String, page: Int, requestId: Int = 1): ByteArray {
         val user = Writer().apply {
             number(0, uid); string(1, guid); string(2, ""); string(3, "webh5&1.0.0&huya")

@@ -28,7 +28,7 @@ object TvUi {
         background=StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused),rounded(context,Color.rgb(255,180,84)))
             addState(intArrayOf(android.R.attr.state_pressed),rounded(context,Color.rgb(255,180,84)))
-            addState(intArrayOf(),rounded(context,Color.rgb(30,43,65)))
+            addState(intArrayOf(),rounded(context,Color.rgb(26,41,62)))
         }
         setTextColor(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused),intArrayOf()),intArrayOf(Color.rgb(11,16,32),Color.WHITE)))
         setOnClickListener { action() }

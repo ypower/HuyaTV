@@ -52,7 +52,10 @@ class PlaybackEngine(context:Context,private val onState:(Int)->Unit,private val
     private val loadControl=DefaultLoadControl.Builder().setBufferDurationsMs(15_000,45_000,2_000,5_000)
         .setTargetBufferBytes((if(lowRam) 16 else 32)*1024*1024).setPrioritizeTimeOverSizeThresholds(false).build()
     private val selector=DefaultTrackSelector(app).apply {
-        setParameters(buildUponParameters().setPreferredVideoMimeTypes(MimeTypes.VIDEO_H264).setExceedRendererCapabilitiesIfNecessary(false))
+        setParameters(buildUponParameters()
+            .setMaxVideoSize(Int.MAX_VALUE,Int.MAX_VALUE)
+            .setViewportSize(Int.MAX_VALUE,Int.MAX_VALUE,false)
+            .setExceedRendererCapabilitiesIfNecessary(false))
     }
     val player:ExoPlayer=ExoPlayer.Builder(app,DefaultRenderersFactory(app).setEnableDecoderFallback(true))
         .setMediaSourceFactory(DefaultMediaSourceFactory(app).setDataSourceFactory(renewingFactory))

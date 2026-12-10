@@ -28,6 +28,7 @@ class MainActivity:Activity() {
     private lateinit var cloud:CloudFavorites
     private lateinit var account:AccountPanel
     private var homePage=0
+    private var entryExpanded=false
     private var future:Future<*>?=null
     private lateinit var store:RoomStore
     private lateinit var body:LinearLayout
@@ -49,19 +50,22 @@ class MainActivity:Activity() {
         showHome()
     }
     private fun screen(title:String):LinearLayout {
-        val scroll=ScrollView(this).apply { isFillViewport=true; background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,intArrayOf(0xff15243b.toInt(),0xff080f1e.toInt())) }
-        body=TvUi.column(this).apply {val p=TvUi.dp(this@MainActivity,28);setPadding(p,TvUi.dp(this@MainActivity,20),p,TvUi.dp(this@MainActivity,20))}
+        val scroll=ScrollView(this).apply {isFillViewport=true;clipToPadding=false;background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,intArrayOf(0xff101c30.toInt(),0xff080f1c.toInt()))}
+        body=TvUi.column(this).apply {val p=TvUi.dp(this@MainActivity,30);setPadding(p,TvUi.dp(this@MainActivity,20),p,TvUi.dp(this@MainActivity,20))}
         scroll.addView(body);setContentView(scroll)
         val brand=TvUi.row(this)
-        brand.addView(ImageView(this).apply {setImageResource(R.mipmap.ic_launcher)},LinearLayout.LayoutParams(TvUi.dp(this,44),TvUi.dp(this,44)).apply {marginEnd=TvUi.dp(this@MainActivity,12)})
-        brand.addView(TvUi.label(this,title,28f).apply {setTypeface(typeface,android.graphics.Typeface.BOLD)},LinearLayout.LayoutParams(0,-2,1f))
-        brand.addView(TvUi.button(this,account.label()) { account.show() })
+        brand.addView(ImageView(this).apply {setImageResource(R.mipmap.ic_launcher)},LinearLayout.LayoutParams(TvUi.dp(this,48),TvUi.dp(this,48)).apply {marginEnd=TvUi.dp(this@MainActivity,12)})
+        val identity=TvUi.column(this)
+        identity.addView(TvUi.label(this,title,25f).apply {setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL))})
+        identity.addView(TvUi.label(this,"直播与回放，回到喜欢的频道",12f).apply {setTextColor(0xff8295b3.toInt())})
+        brand.addView(identity,LinearLayout.LayoutParams(0,-2,1f))
+        brand.addView(TvUi.button(this,account.label()) {account.show()}.apply {maxWidth=TvUi.dp(this@MainActivity,210);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;contentDescription="虎牙账号，${account.label()}"})
         body.addView(brand);return body
     }
     private fun cancelLoad() { generation++; future?.cancel(true);pending.forEach {it.cancel(true)};pending.clear();session.cancelRequests();loading=false }
     private fun showHome() {
         cancelLoad(); catalogueRoom=null; screen("虎牙 TV")
-        val search=TvUi.row(this).apply {setPadding(0,TvUi.dp(this@MainActivity,4),0,TvUi.dp(this@MainActivity,4))}
+        val search=TvUi.row(this).apply {setPadding(TvUi.dp(this@MainActivity,12),TvUi.dp(this@MainActivity,8),TvUi.dp(this@MainActivity,6),TvUi.dp(this@MainActivity,8));background=TvUi.rounded(this@MainActivity,0xff142137.toInt());visibility=if(entryExpanded) View.VISIBLE else View.GONE}
         val input=EditText(this).apply {
             id=R.id.room_input; isSingleLine=true; textSize=17f; setTextColor(Color.WHITE); setHintTextColor(0xff8192ac.toInt())
             hint="房间号 / 虎牙房间链接"; inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
@@ -77,12 +81,19 @@ class MainActivity:Activity() {
         actions.addView(TvUi.button(this,"回放") { validate { val id=Inputs.room(input.text.toString());lastInput=id;showCatalogue(id,1) } })
         actions.addView(TvUi.button(this,"收藏") { validate { val id=Inputs.room(input.text.toString());store.add(id);lastInput=id;showHome() } })
         actions.addView(TvUi.button(this,"更多") { AlertDialog.Builder(this).setItems(arrayOf("打开视频链接","刷新房间封面","同步虎牙关注")) { _,which -> when(which) {0->videoDialog();1->{metadata.clear();showHome()};2->account.synchronize()} }.show() })
-        search.addView(actions);body.addView(search);body.addView(status);body.addView(TvUi.spacer(this,12))
+        search.addView(actions)
         val rooms=(cloud.rooms()+store.rooms()).distinctBy {it.id}
+        body.addView(TvUi.spacer(this,20))
         val heading=TvUi.row(this)
-        heading.addView(TvUi.label(this,"我的收藏",23f).apply {setTypeface(typeface,android.graphics.Typeface.BOLD)},LinearLayout.LayoutParams(0,-2,1f))
-        heading.addView(TvUi.label(this,"${rooms.size} 个频道",14f));body.addView(heading)
-        body.addView(TvUi.label(this,if(cloud.owner().isBlank()) "扫码登录可同步虎牙关注，也可直接添加本地收藏。" else "虎牙关注与本地收藏 · 选择频道播放，长按或菜单键查看回放。",13f).apply {setTextColor(0xff91a3bc.toInt())})
+        val section=TvUi.row(this)
+        section.addView(TvUi.label(this,"我的收藏",24f).apply {setTypeface(android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL))})
+        section.addView(TvUi.label(this,"${rooms.size}",12f).apply {setTextColor(0xffffbc68.toInt());gravity=Gravity.CENTER;background=TvUi.rounded(this@MainActivity,0xff283044.toInt());setPadding(TvUi.dp(this@MainActivity,9),TvUi.dp(this@MainActivity,3),TvUi.dp(this@MainActivity,9),TvUi.dp(this@MainActivity,3))},LinearLayout.LayoutParams(-2,-2).apply {marginStart=TvUi.dp(this@MainActivity,10)})
+        heading.addView(section,LinearLayout.LayoutParams(0,-2,1f))
+        heading.addView(TvUi.button(this,"添加房间") {entryExpanded=!entryExpanded;search.visibility=if(entryExpanded) View.VISIBLE else View.GONE;if(entryExpanded)input.requestFocus()})
+        heading.addView(TvUi.button(this,"同步收藏") {account.synchronize()}.apply {id=R.id.sync_favorites;isEnabled=!account.isSynchronizing();contentDescription="手动同步虎牙收藏"})
+        body.addView(heading)
+        body.addView(TvUi.label(this,account.syncStatus(),12f).apply {setTextColor(if(account.isSynchronizing())0xffffbc68.toInt()else 0xff91a3bc.toInt())})
+        body.addView(TvUi.spacer(this,8));body.addView(search);body.addView(status)
         if(rooms.isEmpty()) body.addView(TvUi.label(this,"还没有收藏，先添加一个喜欢的房间。"))
         val pages=((rooms.size+17)/18).coerceAtLeast(1);homePage=homePage.coerceIn(0,pages-1)
         val cards=rooms.drop(homePage*18).take(18).map { room ->
@@ -99,7 +110,7 @@ class MainActivity:Activity() {
             pager.addView(TvUi.label(this,"${homePage+1} / $pages",14f))
             pager.addView(TvUi.button(this,"下一页") {homePage++;showHome()}.apply {isEnabled=homePage+1<pages});body.addView(pager)
         }
-        body.addView(TvUi.spacer(this,18));body.addView(TvUi.label(this,"方向键选择 · 确定播放 · 长按查看回放及管理收藏",12f).apply {setTextColor(0xff7186a5.toInt())})
+        body.addView(TvUi.spacer(this,14));body.addView(TvUi.label(this,"方向键选择    确定播放    长按或菜单键查看回放",11f).apply {setTextColor(0xff7186a5.toInt())})
         input.setOnEditorActionListener { _,action,_->if(action==EditorInfo.IME_ACTION_GO || action==EditorInfo.IME_ACTION_DONE) { validate { openRoom(input.text.toString()) }; true } else false }
         (cards.firstOrNull() ?: open).requestFocus()
     }
@@ -173,6 +184,6 @@ class MainActivity:Activity() {
     override fun onResume() { super.onResume(); if(firstResume) firstResume=false else if(catalogueRoom==null) showHome() else if(loading) showCatalogue(catalogueRoom!!,cataloguePage);account.onForeground() }
     override fun onStop() {val interrupted=loading;cancelLoad();loading=interrupted;account.onBackground();super.onStop() }
     override fun onSaveInstanceState(outState:Bundle) { if(catalogueRoom==null) lastInput=findViewById<EditText>(R.id.room_input)?.text?.toString() ?: lastInput; outState.putString("input",lastInput); super.onSaveInstanceState(outState) }
-    @Deprecated("Legacy TV remote back dispatch") override fun onBackPressed() { if(catalogueRoom!=null) showHome() else super.onBackPressed() }
+    @Deprecated("Legacy TV remote back dispatch") override fun onBackPressed() {if(catalogueRoom!=null)showHome()else if(entryExpanded){entryExpanded=false;showHome()}else super.onBackPressed()}
     override fun onDestroy() {cancelLoad();account.close();images.close();session.close();executor.shutdownNow();super.onDestroy() }
 }

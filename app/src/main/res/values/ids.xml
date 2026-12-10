@@ -4,4 +4,5 @@
     <item name="home_status" type="id"/>
     <item name="playback_status" type="id"/>
     <item name="player_chrome" type="id"/>
+    <item name="sync_favorites" type="id"/>
 </resources>

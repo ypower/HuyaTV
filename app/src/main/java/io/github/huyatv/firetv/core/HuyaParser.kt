@@ -79,7 +79,9 @@ object HuyaParser {
         if(root.isJsonObject) { yield(root.asJsonObject); root.asJsonObject.entrySet().forEach { yieldAll(objects(it.value,depth+1)) } }
         else if(root.isJsonArray) root.asJsonArray.forEach { yieldAll(objects(it,depth+1)) }
     }
-    private fun height(label:String,definition:String=""):Int = Regex("(\\d{3,4})[pP]").find(label)?.groupValues?.get(1)?.toIntOrNull() ?: when(definition) { "350"->360; "1300"->720; else->0 }
+    private fun height(label:String,definition:String=""):Int = Regex("(\\d{3,4})\\s*[pP]").find(label)?.groupValues?.get(1)?.toIntOrNull()
+        ?: Regex("(?i)(?<![0-9])([248])\\s*K").find(label)?.groupValues?.get(1)?.let {when(it){"2"->1440;"4"->2160;"8"->4320;else->0}}
+        ?: when(definition.lowercase()) {"350"->360;"1300"->720;"2k"->1440;"4k"->2160;"8k"->4320;else->0}
     fun parseVideo(html:String):List<StreamVariant> {
         val results=mutableListOf<StreamVariant>()
         for(root in literals(html,"videoDefinitions")) for(v in objects(unwrap(root))) {

@@ -25,12 +25,21 @@ data class HuyaQrChallenge(val id: String, val imageBytes: ByteArray)
 data class HuyaQrPoll(val stage: Int, val message: String, val account: HuyaAccount? = null)
 data class HuyaFollow(val roomId: String, val nickname: String, val title: String, val cover: String, val live: Boolean, val uid: String)
 
+interface AccountService:Closeable {
+    fun createQrLogin():HuyaQrChallenge
+    fun pollQrLogin(qrId:String):HuyaQrPoll
+    fun checkAccount():HuyaAccount?
+    fun fetchFollowing():List<HuyaFollow>
+    fun logout()
+    fun cancelRequests()
+}
+
 /** Own-account web login. The caller encrypts the opaque cookie state before persisting it. */
 class HuyaAccountClient(
     savedCookies: String = "",
     persistCookies: (String) -> Unit = {},
     baseClient: OkHttpClient = HuyaHttp.apiClient
-) : Closeable {
+) : AccountService {
     private val jar = AccountCookieJar(savedCookies, persistCookies)
     private val client = baseClient.newBuilder().cookieJar(jar).build()
     private val active = ConcurrentHashMap.newKeySet<Call>()
@@ -38,8 +47,9 @@ class HuyaAccountClient(
     private val guid = UUID.randomUUID().toString().replace("-", "")
     private val exchange = UUID.randomUUID().toString().replace("-", "")
     @Volatile private var closed = false
+    @Volatile private var profileCache:Pair<Long,HuyaAccount>?=null
 
-    fun createQrLogin(): HuyaQrChallenge {
+    override fun createQrLogin(): HuyaQrChallenge {
         val id = HuyaAccountParser.qrId(command("getQrId", "70001", emptyMap()))
         // Fetching the actual image installs web_qrlogin_confirm_id. Polling without it yields stage 6.
         val image = execute(Request.Builder().url("https://udblgn.huya.com/qrLgn/getQrImg?k=$id").get().build())
@@ -50,7 +60,7 @@ class HuyaAccountClient(
         return HuyaQrChallenge(id, image)
     }
 
-    fun pollQrLogin(qrId: String): HuyaQrPoll {
+    override fun pollQrLogin(qrId: String): HuyaQrPoll {
         val response = command("tryQrLogin", "70003", mapOf("qrId" to qrId, "remember" to "1"))
         val state = HuyaAccountParser.qrPoll(response)
         if (state.stage !in listOf(2, 3)) return state
@@ -59,11 +69,28 @@ class HuyaAccountClient(
         return state.copy(message = if (account != null) "登录成功" else "虎牙已确认扫码，正在建立登录会话", account = account)
     }
 
-    fun checkAccount(): HuyaAccount? = HuyaAccountParser.account(String(execute(Request.Builder()
+    override fun checkAccount(): HuyaAccount? {
+        val identity=HuyaAccountParser.account(String(execute(Request.Builder()
         .url("https://l.huya.com/udb_web/udbport2.php?m=HuyaLogin&do=checkLogin&callback=hyTvAccount")
-        .get().build()), Charsets.UTF_8))
+        .get().build()), Charsets.UTF_8)) ?: return null
+        profileCache?.takeIf {it.second.uid==identity.uid && System.currentTimeMillis()-it.first<300_000}?.let {return it.second}
+        return try {
+            val profile=loadProfile(identity.uid,identity.uid)
+            check(profile.uid==identity.uid) {"虎牙账号资料不匹配"}
+            profileCache=System.currentTimeMillis() to profile
+            profile
+        } catch(_:IOException) {identity}
+    }
+    fun loadProfile(targetUid:String,viewerUid:String="0"):HuyaAccount {
+        require(targetUid.matches(Regex("[0-9]{1,18}")) && viewerUid.matches(Regex("[0-9]{1,18}"))) {"虎牙账号格式无效"}
+        val cookie=jar.header("https://www.huya.com/".toHttpUrl())
+        val packet=HuyaWupCodec.encodeProfile(viewerUid.toLong(),targetUid.toLong(),guid,cookie,sequence.getAndIncrement())
+        val info=HuyaWupCodec.baseInfo(viewerUid.toLong(),guid,cookie).toByteString().base64()
+        val url="https://cdnws.api.huya.com/".toHttpUrl().newBuilder().addQueryParameter("baseinfo",info).build()
+        return HuyaWupCodec.decodeProfile(execute(Request.Builder().url(url).post(packet.toRequestBody("application/octet-stream".toMediaType())).build()))
+    }
 
-    fun fetchFollowing(): List<HuyaFollow> {
+    override fun fetchFollowing(): List<HuyaFollow> {
         val account = checkAccount() ?: throw IOException("请先登录虎牙账号，再同步关注")
         val uid = account.uid.toLong()
         val cookie = jar.header("https://www.huya.com/".toHttpUrl())
@@ -81,7 +108,8 @@ class HuyaAccountClient(
         throw IOException("虎牙关注列表页数过多，请稍后重试")
     }
 
-    fun logout() {
+    override fun logout() {
+        profileCache=null
         try { execute(Request.Builder().url("https://udblgn.huya.com/web/v2/logout").get().build()) } catch (_: IOException) { }
         finally { jar.clear() }
     }
@@ -120,7 +148,7 @@ class HuyaAccountClient(
         } finally { active.remove(call) }
     }
 
-    fun cancelRequests() { active.forEach { it.cancel() } }
+    override fun cancelRequests() { active.forEach { it.cancel() } }
     override fun close() { closed = true; cancelRequests() }
 
     private class AccountCookieJar(saved: String, private val persist: (String) -> Unit) : CookieJar {

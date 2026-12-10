@@ -303,21 +303,21 @@ class PlayerActivity:Activity() {
     }
     private fun chooseQuality() {
         val room=info ?: return
-        val options=room.streams.sortedByDescending { it.bitrate }.distinctBy { it.bitrate }
-        val labels=(listOf("自动（优先流畅）")+options.map { it.label }).toTypedArray()
-        val selected=if(automatic) 0 else options.indexOfFirst { it.bitrate==current?.bitrate }+1
+        val options=QualityOptions.choices(room.streams)
+        val labels=(listOf("自动（自适应画质）")+options.map(QualityOptions::display)).toTypedArray()
+        val selected=if(automatic) 0 else options.indexOfFirst { QualityOptions.key(it)==current?.let(QualityOptions::key) }+1
         AlertDialog.Builder(this).setTitle("清晰度").setSingleChoiceItems(labels,selected) { dialog,index ->
             dialog.dismiss(); automatic=index==0
             val chosen=if(automatic) AdaptivePolicy.chooseInitial(room.streams,engine?.sample()?.bandwidthBps ?: 0) else {
                 val quality=options[index-1]
-                room.streams.firstOrNull { it.bitrate==quality.bitrate && it.cdn==current?.cdn && it.protocol=="hls" } ?: quality
+                QualityOptions.onLine(room.streams,quality,current?.cdn.orEmpty())
             }
             switchSource(chosen)
         }.setNegativeButton("取消",null).show()
     }
     private fun chooseLine() {
         val source=current ?: return
-        val lines=info?.streams?.filter { it.bitrate==source.bitrate }.orEmpty()
+        val lines=info?.streams?.filter {QualityOptions.key(it)==QualityOptions.key(source)}.orEmpty()
         AlertDialog.Builder(this).setTitle("当前清晰度的可用线路").setSingleChoiceItems(lines.map { "${it.cdn} / ${it.protocol.uppercase()}" }.toTypedArray(),lines.indexOfFirst { it.id==source.id }) { dialog,index -> dialog.dismiss(); switchSource(lines[index]) }.setNegativeButton("取消",null).show()
     }
     private fun showMessage(text:String,fatal:Boolean=false) {
