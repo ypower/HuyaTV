@@ -3,6 +3,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RecoveryTest {
+    @Test fun recycledSourceIdCannotUndoAutomaticRecoveryDownshift() {
+        val recycled=a.copy(id=low.id)
+        val refreshedLow=low.copy(id="new-low")
+        assertEquals(refreshedLow,RecoveryPolicy.refreshed(listOf(recycled,refreshedLow),low,true,100_000_000))
+    }
+    @Test fun removedLowRungUsesSmallestAvailableUpgradeDuringRecovery() {
+        val middle=a.copy(id="middle",bitrate=1_000_000,height=540)
+        assertEquals(middle,RecoveryPolicy.refreshed(listOf(a,middle),low,true,100_000_000))
+    }
+    @Test fun recycledSourceIdCannotChangeManualQuality() {
+        assertNull(RecoveryPolicy.refreshed(listOf(a.copy(id=low.id)),low,false,100_000_000))
+    }
+    @Test fun sameLiveEofKeepsDownshiftButChangedProgrammeCanResetAutomaticQuality() {
+        val c=PlaybackCoordinator()
+        val liveChanged=c.contentChanged(ContentKind.LIVE,"",ContentKind.LIVE,"")
+        assertFalse(liveChanged)
+        assertEquals(low,RecoveryPolicy.refreshed(listOf(a,low),low,true,100_000_000,liveChanged))
+        val programmeChanged=c.contentChanged(ContentKind.LOOP,"old",ContentKind.LOOP,"new")
+        assertTrue(programmeChanged)
+        assertEquals(a,RecoveryPolicy.refreshed(listOf(a,low),low,true,100_000_000,programmeChanged))
+        assertEquals(low,RecoveryPolicy.refreshed(listOf(a,low),low,false,100_000_000,programmeChanged))
+        assertTrue(c.contentChanged(ContentKind.LOOP,"",ContentKind.LIVE,""))
+        assertTrue(c.contentChanged(ContentKind.VOD,"old",ContentKind.VOD,"new"))
+        assertFalse(c.contentChanged(ContentKind.LOOP,"same",ContentKind.LOOP,"same"))
+    }
     private val a=StreamVariant("a","https://a/v.m3u8","720P",2_000_000,"A","hls",720)
     private val b=a.copy(id="b",cdn="B",url="https://b/v.m3u8")
     private val low=a.copy(id="low",label="360P",bitrate=600_000,height=360)

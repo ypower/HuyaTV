@@ -14,12 +14,20 @@ class DesktopPlaybackDiagnostics {
     @Synchronized fun recent()=entries.joinToString("\n")
 }
 
-/** VLC's input-byte delta is consumed throughput, not a network capacity or buffer estimate. */
+/** VLC byte-counter deltas measure consumed throughput, not network capacity or buffer duration. */
 class DesktopThroughput {
     private var bytes:Long?=null
+    private var accessCounter:Boolean?=null
     private var at=0L
     var bps=0L;private set
-    fun reset() {bytes=null;at=0;bps=0}
+    fun reset() {bytes=null;at=0;bps=0;accessCounter=null}
+    fun updateNative(now:Long,inputBytes:Int,demuxBytes:Int):Long {
+        // HLS can report only a small playlist in inputBytes while demux tracks media.
+        val access=(inputBytes.toLong() and 0xffffffffL)>=(demuxBytes.toLong() and 0xffffffffL)
+        if(accessCounter!=null && accessCounter!=access)reset()
+        accessCounter=access
+        return update(now,(if(access)inputBytes else demuxBytes).toLong() and 0xffffffffL)
+    }
     fun update(now:Long,totalBytes:Long):Long {
         val before=bytes
         if(before!=null && now>at && totalBytes>=before) {

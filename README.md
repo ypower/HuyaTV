@@ -2,7 +2,7 @@
 
 面向 **Android TV / Fire TV** 与 **Windows x64** 的虎牙直播、轮播和回放客户端。围绕大屏浏览、遥控器操作和桌面播放设计，两端同步维护功能与版本。
 
-**当前版本：1.0.0** · [下载正式版](https://github.com/ypower/HuyaTV/releases/latest) · [Windows 使用说明](desktop/README.md)
+**当前版本：1.0.1** · [下载正式版](https://github.com/ypower/HuyaTV/releases/latest) · [Windows 使用说明](desktop/README.md)
 
 ## 功能
 
@@ -29,9 +29,9 @@
 
 | 平台 | 文件与安装方式 |
 | --- | --- |
-| Android TV / Fire TV | 安装 `HuyaTV-1.0.0.apk`；最低 Android 7.0 / API 24，不依赖 Google Play 服务 |
-| Windows x64 | 完整解压 `HuyaTV-Windows-x64-1.0.0.zip`，运行 `HuyaTV.exe`，保留 `app`、`runtime`、`vlc` 与许可证目录，无需另外安装 Java 或 VLC |
-| 源码 | 下载 `HuyaTV-1.0.0-source.zip`，或克隆本仓库 |
+| Android TV / Fire TV | 安装 `HuyaTV-1.0.1.apk`；最低 Android 7.0 / API 24，不依赖 Google Play 服务 |
+| Windows x64 | 完整解压 `HuyaTV-Windows-x64-1.0.1.zip`，运行 `HuyaTV.exe`，保留 `app`、`runtime`、`vlc` 与许可证目录，无需另外安装 Java 或 VLC |
+| 源码 | 下载 `HuyaTV-1.0.1-source.zip`，或克隆本仓库 |
 
 Android 包名为 `io.github.huyatv.firetv`。发行 APK 保持既有签名身份，内部版本号递增，支持覆盖安装并保留本地数据；自行构建时需要使用相同签名密钥才能覆盖已有安装。
 
@@ -100,7 +100,7 @@ Android 正式构建：
 Windows 构建与打包：
 
 ```powershell
-.\desktop\build-windows.ps1 -Jdk 'C:\tools\jdk17' -Gradle 'C:\tools\gradle\bin\gradle.bat' -Vlc 'C:\tools\vlc-3.0.23' -OutputZip 'C:\outputs\HuyaTV-Windows-x64-1.0.0.zip'
+.\desktop\build-windows.ps1 -Jdk 'C:\tools\jdk17' -Gradle 'C:\tools\gradle\bin\gradle.bat' -Vlc 'C:\tools\vlc-3.0.23' -OutputZip 'C:\outputs\HuyaTV-Windows-x64-1.0.1.zip'
 ```
 
-双端新增功能和行为修改须同步适配与验证，具体约定见 [功能清单](docs/feature-parity.md) 与 [项目维护要求](AGENTS.md)。自动测试与原生播放、真机解码和真实账号操作的验证范围分别记录在发行附件中。
+双端新增功能和行为修改须同步适配与验证，具体约定见 [功能清单](docs/feature-parity.md) 与 [项目维护要求](AGENTS.md)。播放策略见 [稳定性与直播延时](docs/playback-stability.md)。自动测试与原生播放、真机解码和真实账号操作的验证范围分别记录在发行附件中。

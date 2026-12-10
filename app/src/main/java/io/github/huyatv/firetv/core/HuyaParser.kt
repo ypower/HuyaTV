@@ -129,7 +129,7 @@ object HuyaParser {
                 for((label,kbps,qualityId) in rates) {
                     val rate=(if(kbps>0) kbps else originalBitrateKbps.takeIf { it>0 } ?: 8000)*1000
                     val url=runCatching { https(base.trimEnd('/')+"/"+name+if(protocol=="hls") ".m3u8?" else ".flv?") }.getOrNull() ?: continue
-                    result+=StreamVariant("$cdn-$protocol-$qualityId",url+signed+(if(kbps>0) "&ratio=$kbps" else ""),label,rate,cdn,protocol,height(label),true,qualityId)
+                    result+=StreamVariant("$cdn-$protocol-$qualityId",url+signed+(if(kbps>0) "&ratio=$kbps" else ""),label,rate,cdn,protocol,height(label),true,qualityId,presenterUid=text(info,"lPresenterUid").toLongOrNull() ?: 0)
                 }
             }
         }

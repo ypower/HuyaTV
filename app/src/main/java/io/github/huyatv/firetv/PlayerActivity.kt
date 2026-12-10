@@ -55,9 +55,17 @@ class PlayerActivity:Activity() {
     private var wakeKey=-1
     private val clearChrome=Runnable { if(!fatalMessage) hideChrome() }
     private val coordinator=PlaybackCoordinator()
+    private val liveReconnect=LiveReconnectPolicy()
     private var playIntent:Boolean
         get()=coordinator.playWhenReady
-        set(value) { coordinator.playIntentChanged(value,SystemClock.elapsedRealtime()) }
+        set(value) {
+            coordinator.playIntentChanged(value,SystemClock.elapsedRealtime())
+            if(!value) readySince=0
+            if(value && pausedEndpointEnded && foreground) {
+                pausedEndpointEnded=false
+                loadMetadata(refresh=true,forceSync=true)
+            }
+        }
     private var position=-1L
     private var savedSourceId=""
     private var loading=false
@@ -65,6 +73,8 @@ class PlayerActivity:Activity() {
     private var future:Future<*>?=null
     private var lastSwitch=0L
     private var readySince=0L
+    private var startupHasOutput=false
+    private var pausedEndpointEnded=false
     private var lastSaved=0L
     private var recoveryTicket=0
     private var recoveryPending=false
@@ -113,7 +123,7 @@ class PlayerActivity:Activity() {
         spinner=ProgressBar(this); messagePanel.addView(spinner)
         message=TvUi.label(this,"正在准备播放…",20f).apply { id=R.id.playback_status; gravity=Gravity.CENTER; maxWidth=TvUi.dp(this@PlayerActivity,620) }; messagePanel.addView(message)
         retryButton=TvUi.button(this,"重试") {
-            coordinator.resetRecovery(); failed.clear()
+            coordinator.resetRecovery(); liveReconnect.reset(); failed.clear()
             val ended=engine?.player?.playbackState==Player.STATE_ENDED
             if(ended) position=0 else rememberPosition()
             if(validated) loadMetadata(refresh=true,forceSync=ended)
@@ -171,9 +181,9 @@ class PlayerActivity:Activity() {
         super.onStart(); foreground=true
         danmaku.resume(input.takeIf {validated && !isVideo})
         if(validated) {
-            coordinator.resetRecovery(); failed.clear()
+            coordinator.resetRecovery(); liveReconnect.reset(); failed.clear()
             val room=info; val source=current
-            if(room?.kind==ContentKind.LIVE && source!=null && HuyaSigner.needsRefresh(source.url,System.currentTimeMillis())) loadMetadata(refresh=true)
+            if(room?.kind==ContentKind.LIVE && source!=null && HuyaSigner.needsRefresh(source,System.currentTimeMillis())) loadMetadata(refresh=true)
             else if(room!=null && source!=null) startSource(source,position.coerceAtLeast(0)) else loadMetadata()
             handler.postDelayed(tick,1000)
         }
@@ -185,7 +195,7 @@ class PlayerActivity:Activity() {
         showMessage(if(refresh) "正在刷新线路与播放地址…" else "正在获取虎牙播放信息…")
         val previous=info; val previousSource=current
         future=executor.submit {
-            val result=runCatching { if(isVideo) repository.loadVideo(input) else repository.loadRoom(input) }
+            val result=runCatching { if(isVideo) repository.loadVideo(input) else repository.loadPlaybackRoom(input) }
             runOnUiThread {
                 if(token!=generation || !foreground || isDestroyed) return@runOnUiThread
                 loading=false
@@ -193,12 +203,12 @@ class PlayerActivity:Activity() {
                     if(previous!=null && engine!=null && !forceSync) rememberPosition()
                     info=fresh
                     if(!isVideo) store.updateSavedName(input,fresh.nickname.ifBlank { fresh.title })
-                    val programmeChanged=previous!=null && (previous.kind!=fresh.kind || previous.videoId!=fresh.videoId)
+                    val programmeChanged=previous!=null && coordinator.contentChanged(previous.kind,previous.videoId,fresh.kind,fresh.videoId)
                     if(position<0 || forceSync || programmeChanged) position=if(fresh.kind==ContentKind.VOD && !forceSync) store.position(fresh.videoId) else fresh.initialPositionMs
-                    val chosen=if(refresh) RecoveryPolicy.refreshed(fresh.streams,previousSource,automatic,engine?.sample()?.bandwidthBps ?: 0,programmeChanged)
-                        else fresh.streams.firstOrNull { it.id==savedSourceId } ?: AdaptivePolicy.chooseInitial(fresh.streams,0)
+                    val chosen=if(refresh) RecoveryPolicy.refreshed(fresh.streams,previousSource,automatic,engine?.sample()?.bandwidthBps ?: 0,programmeChanged,if(fresh.kind==ContentKind.LIVE)"flv" else "hls")
+                        else fresh.streams.firstOrNull { it.id==savedSourceId } ?: AdaptivePolicy.chooseInitial(fresh.streams,0,if(fresh.kind==ContentKind.LIVE)"flv" else "hls")
                     if(chosen==null) { showError("原清晰度已不可用，请重新选择清晰度。"); return@fold }
-                    if(!refresh || programmeChanged) failed.clear()
+                    if(!refresh || programmeChanged) { failed.clear(); liveReconnect.reset(); coordinator.resetRecovery() }
                     diagnostics.record("loaded kind=${fresh.kind} room=${fresh.id} video=${fresh.videoId} variants=${fresh.streams.size}")
                     startSource(chosen,position)
                 },onFailure={ error -> diagnostics.record("metadata: ${error.message}"); showError(error.message ?: "取流失败，请重试") })
@@ -208,9 +218,10 @@ class PlayerActivity:Activity() {
     private fun startSource(source:StreamVariant,startMs:Long) {
         val room=info ?: return
         if(!foreground) return
+        pausedEndpointEnded=false
         val target=coordinator.target(source,room.kind,startMs)
         recoveryTicket++; recoveryPending=false; refreshingToken=false; current=source; position=target.positionMs
-        lastSwitch=SystemClock.elapsedRealtime(); readySince=0
+        lastSwitch=SystemClock.elapsedRealtime(); readySince=0; startupHasOutput=false
         coordinator.sourceOpened(lastSwitch)
         val playback=engine ?: PlaybackEngine(this,{ state->onPlayerState(state) },{ error->
             diagnostics.record("player error=${error.errorCodeName}: ${error.message}; ${error.cause?.message}")
@@ -231,14 +242,23 @@ class PlayerActivity:Activity() {
         if(!foreground) return
         coordinator.phaseChanged(when(state) { Player.STATE_BUFFERING->PlaybackPhase.BUFFERING; Player.STATE_READY->PlaybackPhase.READY; Player.STATE_ENDED->PlaybackPhase.ENDED; else->PlaybackPhase.IDLE },SystemClock.elapsedRealtime())
         when(state) {
-            Player.STATE_BUFFERING -> if(!loading && !recoveryPending) showMessage("正在缓冲…")
+            Player.STATE_BUFFERING -> { readySince=0; if(!loading && !recoveryPending) showMessage("正在缓冲…") }
             Player.STATE_READY -> {
+                startupHasOutput=true
                 if(recoveryPending) { recoveryTicket++; recoveryPending=false; current?.let { failed.remove(it.id) } }
-                readySince=SystemClock.elapsedRealtime()
+                readySince=if(playIntent) SystemClock.elapsedRealtime() else 0
                 if(!loading) messagePanel.visibility=View.GONE
                 danmaku.setPlaying(engine?.player?.isPlaying==true)
             }
-            Player.STATE_ENDED -> if(info?.let { coordinator.afterEnd(it.kind) }==EndAction.REFRESH_ROOM) recover("直播或轮播流已结束，正在更新",forceRefresh=true,forceSync=true) else {
+            Player.STATE_ENDED -> if(info?.let { coordinator.afterEnd(it.kind) }==EndAction.REFRESH_ROOM) {
+                if(!playIntent) { pausedEndpointEnded=true; return }
+                val room=info ?: return
+                val stableMs=if(readySince>0) (SystemClock.elapsedRealtime()-readySince).coerceAtLeast(0) else 0
+                val cached=current?.let { liveReconnect.allow(room.kind,HuyaSigner.needsRefresh(it,System.currentTimeMillis()),stableMs) } ?: false
+                if(room.kind==ContentKind.LIVE && stableMs>=30_000) coordinator.resetRecovery()
+                readySince=0
+                recover("直播或轮播流已结束，正在更新",forceRefresh=!cached,forceSync=true,cachedCurrent=cached)
+            } else {
                 info?.let { store.savePosition(it.videoId,0,0) }; showMessage("回放已播放完",fatal=true)
             }
         }
@@ -246,15 +266,15 @@ class PlayerActivity:Activity() {
     private fun rememberPosition() {
         engine?.let { position=if(info?.kind==ContentKind.LIVE) 0 else it.player.currentPosition.coerceAtLeast(0) }
     }
-    private fun switchSource(source:StreamVariant) { rememberPosition(); future?.cancel(true); session.cancelRequests(); generation++; loading=false; failed.clear(); coordinator.resetRecovery(); startSource(source,position.coerceAtLeast(0)) }
-    private fun recover(reason:String,forceRefresh:Boolean=false,forceSync:Boolean=false,preferLower:Boolean=false) {
+    private fun switchSource(source:StreamVariant) { rememberPosition(); future?.cancel(true); session.cancelRequests(); generation++; loading=false; failed.clear(); coordinator.resetRecovery(); liveReconnect.reset(); startSource(source,position.coerceAtLeast(0)) }
+    private fun recover(reason:String,forceRefresh:Boolean=false,forceSync:Boolean=false,preferLower:Boolean=false,cachedCurrent:Boolean=false) {
         val playback=engine ?: return; val room=info ?: return; val source=current ?: return
         if(!foreground || loading || recoveryPending) return
-        rememberPosition(); failed.add(source.id)
+        rememberPosition(); if(!cachedCurrent) failed.add(source.id)
         if(!coordinator.beginRecovery()) { showError("多次尝试后仍无法播放。请查看诊断信息，检查网络后重试。"); return }
-        val target=if(forceRefresh) null else RecoveryPolicy.next(room.streams,source,failed,automatic,room.kind,position,playIntent,preferLower)?.stream
+        val target=if(cachedCurrent) source else if(forceRefresh) null else RecoveryPolicy.next(room.streams,source,failed,automatic,room.kind,position,playIntent,preferLower)?.stream
         recoveryPending=true; val ticket=++recoveryTicket
-        val delay=(retries*1500L).coerceAtMost(15_000)
+        val delay=if(cachedCurrent) 500L else (retries*1500L).coerceAtMost(15_000)
         diagnostics.record("recover $retries: $reason; next=${target?.id ?: "refresh"}")
         showMessage("$reason\n正在${if(target!=null) "更换清晰度或线路" else "刷新播放地址"}（$retries/8）…")
         handler.postDelayed({
@@ -273,14 +293,20 @@ class PlayerActivity:Activity() {
         if(refreshingToken || loading || !foreground) return
         refreshingToken=true; lastAuthRefresh=SystemClock.elapsedRealtime(); val token=generation
         future=executor.submit {
-            val result=runCatching { repository.loadRoom(input) }
+            val result=runCatching { repository.loadPlaybackRoom(input) }
             runOnUiThread {
                 if(token!=generation || !foreground || current?.id!=before.id) return@runOnUiThread
                 refreshingToken=false
                 result.fold(onSuccess={ fresh ->
                     val next=fresh.streams.firstOrNull { it.id==before.id }
-                    if(fresh.kind==ContentKind.LIVE && next!=null && engine?.renew(next)==true) {
+                    val nativeBefore=PlaybackLeasePolicy.isNativeFlv(before)
+                    val canRenew=next!=null && (PlaybackLeasePolicy.canRetainConnection(before,next) || (!nativeBefore && !PlaybackLeasePolicy.isNativeFlv(next)))
+                    if(fresh.kind==ContentKind.LIVE && next!=null && canRenew && engine?.renew(next)==true) {
                         info=fresh; current=next; diagnostics.record("renewed live URL without resetting player")
+                    } else if(fresh.kind==ContentKind.LIVE && nativeBefore && (next==null || !PlaybackLeasePolicy.isNativeFlv(next))) {
+                        // Prefetch failure is not an active media failure. Keep its native contract
+                        // and due refresh deadline; the tick retries after the existing 15-second gate.
+                        diagnostics.record("native credential refresh unavailable; retaining active connection")
                     } else { rememberPosition(); loadMetadata(refresh=true,forceSync=true) }
                 },onFailure={ diagnostics.record("background URL refresh: ${it.message}") })
             }
@@ -293,7 +319,10 @@ class PlayerActivity:Activity() {
             danmaku.setPlaying(playback?.player?.isPlaying==true)
             if(playback!=null && room!=null && source!=null) {
                 if(showStats) stats.text=playback.stats(source,automatic)
-                if(playback.player.playWhenReady && !loading && !recoveryPending) {
+                // READY belongs to this source; a nonzero live-window position alone is not output.
+                if(playback.player.isPlaying) { startupHasOutput=true; if(readySince<=0) readySince=now }
+                val waitingForLiveOutput=room.kind==ContentKind.LIVE && StartupPolicy.waiting(now,lastSwitch,startupHasOutput)
+                if(playback.player.playWhenReady && !loading && !recoveryPending && !waitingForLiveOutput) {
                     val bufferStart=coordinator.bufferingSince
                     if(coordinator.frequentStalls(now,lastSwitch)) recover("短时间内多次缓冲",preferLower=true)
                     else if(bufferStart!=null && now-bufferStart>12_000) recover("缓冲时间较长",preferLower=true)
@@ -302,7 +331,7 @@ class PlayerActivity:Activity() {
                         if(next!=null) { rememberPosition(); startSource(next,position) }
                     }
                 }
-                if(room.kind==ContentKind.LIVE && !loading && !recoveryPending && now-lastAuthRefresh>15_000 && HuyaSigner.needsRefresh(source.url,System.currentTimeMillis())) renewLiveUrl()
+                if(room.kind==ContentKind.LIVE && !loading && !recoveryPending && now-lastAuthRefresh>15_000 && HuyaSigner.needsRefresh(source,System.currentTimeMillis())) renewLiveUrl()
                 if(playback.player.isPlaying && readySince>0 && now-readySince>120_000) { failed.clear(); coordinator.resetRecovery() }
                 if(now-lastSaved>10_000) {
                     lastSaved=now
@@ -320,9 +349,9 @@ class PlayerActivity:Activity() {
         val selected=if(automatic) 0 else options.indexOfFirst { QualityOptions.key(it)==current?.let(QualityOptions::key) }+1
         AlertDialog.Builder(this).setTitle("清晰度").setSingleChoiceItems(labels,selected) { dialog,index ->
             dialog.dismiss(); automatic=index==0
-            val chosen=if(automatic) AdaptivePolicy.chooseInitial(room.streams,engine?.sample()?.bandwidthBps ?: 0) else {
+            val chosen=if(automatic) AdaptivePolicy.chooseInitial(room.streams,engine?.sample()?.bandwidthBps ?: 0,if(room.kind==ContentKind.LIVE)"flv" else "hls") else {
                 val quality=options[index-1]
-                QualityOptions.onLine(room.streams,quality,current?.cdn.orEmpty())
+                QualityOptions.onLine(room.streams,quality,current?.cdn.orEmpty(),current?.protocol ?: if(room.kind==ContentKind.LIVE)"flv" else "hls")
             }
             switchSource(chosen)
         }.setNegativeButton("取消",null).show()

@@ -174,7 +174,7 @@ class DesktopApp @JvmOverloads constructor(private val store:FavoritesStore,priv
         val id=Inputs.room(input.text);lastRoom=id;input.text=id;account.add(store.rooms().find {it.id==id} ?:RoomBookmark(id))
     }
     fun openRoom(raw:String)=validate {
-        val id=Inputs.room(raw); lastRoom=id; async("正在解析房间 $id…",{ repository.loadRoom(id) }) { play(it) }
+        val id=Inputs.room(raw); lastRoom=id; async("正在解析房间 $id…",{ repository.loadPlaybackRoom(id) }) { play(it) }
     }
     private fun openVideo(id:String) { async("正在解析回放…",{ repository.loadVideo(id) }) { play(it) } }
     private fun play(room:RoomInfo) {

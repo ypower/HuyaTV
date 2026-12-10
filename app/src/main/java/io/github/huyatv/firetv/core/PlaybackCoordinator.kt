@@ -3,6 +3,9 @@ package io.github.huyatv.firetv.core
 enum class PlaybackPhase { IDLE, BUFFERING, READY, ENDED }
 enum class EndAction { REFRESH_ROOM, FINISHED }
 class PlaybackCoordinator {
+    // EOF can be a broken live endpoint; only metadata identifies a new programme.
+    fun contentChanged(previousKind:ContentKind,previousVideoId:String,updatedKind:ContentKind,updatedVideoId:String)=
+        previousKind!=updatedKind || previousVideoId!=updatedVideoId
     var playWhenReady:Boolean=true; private set
     var bufferingSince:Long?=null; private set
     var recoveryAttempts:Int=0; private set

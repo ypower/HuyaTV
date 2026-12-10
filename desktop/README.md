@@ -1,4 +1,4 @@
-# 虎牙 TV Windows x64 · 1.0.0
+# 虎牙 TV Windows x64 · 1.0.1
 
 解压整个便携包后双击 `HuyaTV.exe`，无需安装Java或VLC。保留 `app`、`runtime`、`vlc` 和许可证文件夹。与同版APK复用取流、画质、登录协议与弹幕核心；[功能对齐要求](../docs/feature-parity.md)适用于两端。
 
@@ -11,7 +11,7 @@
 - 自动/手动画质采用后台实际档位、名称和顺序，同码率不同画质保留；没有1080p上限。线路按当前画质的CDN及协议选择。
 - 普通播放控制条闲置5秒隐藏，窗口和全屏均适用，鼠标/键盘唤出。F11或双击画面切换全屏，空格暂停，左右键快退/快进10秒，M静音，Esc退出全屏或返回。
 - 弹幕每次进入默认关闭。“弹幕：关”打开设置：精简/丰富密度，顶部/底部/全屏位置；显示设置保留，开启状态不保留。关闭、退出或最小化断开，暂停/缓冲清掉当前文字；不发送聊天。
-- “诊断”和“错误信息”提供VLC统计、重试及弹幕状态。输入吞吐是已接收速率，不代表可用网络带宽；不伪造缓冲时长。自动模式遇到真实停滞会降档/换线，稳定后谨慎逐档试升，失败后回退并冷却。
+- “诊断”和“错误信息”提供VLC统计、重试及弹幕状态。输入吞吐是已接收速率，不代表可用网络带宽；不伪造缓冲时长。自动模式遇到真实停滞会降档/换线；VLC 没有可用带宽余量测量，因此不会仅按播放时长主动试升，仍可手动选择后台所有画质。
 
 ## 数据与边界
 
@@ -29,7 +29,7 @@
 # 工程根目录联合验证
 .\scripts\verify-both.ps1 -JavaHome C:\tools\jdk17 -SdkPath '你的Android SDK' -UseSystemProxy
 # 打包；已有镜像时用ImageRoot指定新的工作目录
-.\desktop\build-windows.ps1 -Jdk C:\tools\jdk17 -Gradle C:\tools\gradle\bin\gradle.bat -Vlc C:\tools\vlc-3.0.23 -OutputZip C:\outputs\HuyaTV-Windows-x64-1.0.0.zip
+.\desktop\build-windows.ps1 -Jdk C:\tools\jdk17 -Gradle C:\tools\gradle\bin\gradle.bat -Vlc C:\tools\vlc-3.0.23 -OutputZip C:\outputs\HuyaTV-Windows-x64-1.0.1.zip
 ```
 
 `--render <file.png>`绘制隔离示例数据的实际Swing首页；`HuyaTV.exe --native-probe 29385237`验证匿名媒体解码。`desktop/probes/NativeParityProbe.java`为显式运行的原生集成探针，使用隔离数据检查清屏、全屏、视频上的弹幕、暂停切画质和续播，不修改真实账号；人工弹幕文字标注“布局验证”。

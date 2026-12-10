@@ -1,7 +1,35 @@
 package io.github.huyatv.firetv.data
 import io.github.huyatv.firetv.core.*
 
-class HuyaRepository(private val fetchText:(String)->String) {
+class HuyaRepository(private val fetchText:(String)->String,private val playbackToken:(String)->HuyaPlaybackTokenLease) {
+    constructor(fetchText:(String)->String):this(fetchText,HuyaPlaybackTokenClient()::fetch)
+    fun loadPlaybackRoom(input:String):RoomInfo {
+        val room=loadRoom(input)
+        if(room.kind!=ContentKind.LIVE) return room
+        val leases=mutableMapOf<String,Result<HuyaPlaybackTokenLease>>()
+        fun checkActive() { if(Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("请求已取消") }
+        val streams=room.streams.map { source ->
+            checkActive()
+            if(source.protocol!="flv") return@map source
+            val uri=java.net.URI(source.url)
+            val stream=uri.path.substringAfterLast('/').removeSuffix(".flv")
+            val lease=leases.getOrPut(stream) { runCatching { playbackToken(stream) } }
+            checkActive()
+            lease.fold(onSuccess={ token ->
+                runCatching {
+                    check(token.expiresAtMillis>System.currentTimeMillis()) { "播放凭据已过期" }
+                    val uid=source.presenterUid.takeIf {it>0} ?: room.uid.toLongOrNull()?.takeIf {it>0} ?: viewerUid.toLong()
+                    val signed=HuyaSigner.signNative(token.antiCode,stream,uid,System.currentTimeMillis())
+                        .split('&').filterNot {it.substringBefore('=') in setOf("ratio","codec")}.toMutableList()
+                    val original=uri.rawQuery.orEmpty().split('&').associate {it.substringBefore('=') to it.substringAfter('=',"")}
+                    original["ratio"]?.takeIf {it.toLongOrNull()?.let {n->n>0}==true}?.let {signed.add("ratio=$it")}
+                    signed.add("codec=${original["codec"] ?: "264"}")
+                    source.copy(url=source.url.substringBefore('?')+"?"+signed.joinToString("&"),credentialExpiresAtMs=token.expiresAtMillis,credentialRefreshAtMs=token.refreshAtMillis)
+                }.getOrDefault(source)
+            },onFailure={ source })
+        }
+        return room.copy(streams=streams)
+    }
     // Anonymous viewer identity; the broadcaster's account ID is not a viewer ID.
     private val viewerUid=(10_000_000L+kotlin.random.Random.nextInt(90_000_000)).toString()
     private fun profile(id:String)=fetchText("https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid=$id")

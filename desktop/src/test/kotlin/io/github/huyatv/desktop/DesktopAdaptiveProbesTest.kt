@@ -5,6 +5,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DesktopAdaptiveProbesTest {
+    @Test fun probingAHigherGearKeepsTheCurrentFlvTransport() {
+        val current=low.copy(id="low-flv",protocol="flv")
+        val higher=next.copy(id="next-flv",protocol="flv")
+        assertEquals(higher,DesktopAdaptiveProbes().candidate(listOf(low,current,next,higher),current,true,true,61_000,1000,1000))
+    }
     private val low=StreamVariant("low","a","超清",2_000_000,"AL","hls",720,true,"q1")
     private val next=StreamVariant("next","b","蓝光",4_000_000,"AL","hls",1080,true,"q2")
     private val high=StreamVariant("high","c","4K",12_000_000,"AL","hls",2160,true,"q3")

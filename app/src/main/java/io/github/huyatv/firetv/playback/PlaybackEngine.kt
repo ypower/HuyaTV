@@ -88,10 +88,13 @@ class PlaybackEngine(context:Context,private val onState:(Int)->Unit,private val
         live=room.kind==ContentKind.LIVE
         lease.set(Lease(source.url,source.url))
         val referer=if(room.kind==ContentKind.VOD) "https://www.huya.com/video/play/${room.videoId}.html" else "https://www.huya.com/${room.id}"
+        sourceFactory.setUserAgent(HuyaHttp.playbackUserAgent(source))
         sourceFactory.setDefaultRequestProperties(mapOf("Referer" to referer,"Origin" to "https://www.huya.com"))
         val item=MediaItem.Builder().setUri(source.url).setMediaId("${room.id}:${source.id}")
             .setMimeType(when(source.protocol) { "hls"->MimeTypes.APPLICATION_M3U8; "flv"->MimeTypes.VIDEO_FLV; else->MimeTypes.VIDEO_MP4 })
-        if(room.kind==ContentKind.LIVE) item.setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(12_000).setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build())
+        // Keep a segment of headroom in short Huya HLS windows; gently recover delay after stalls.
+        // Media3 clamps the target to the available live window. Recorded playback stays at 1x.
+        if(live) item.setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(6_000).setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1.03f).build())
         player.setPlaybackSpeed(1f)
         player.setMediaItem(item.build(),if(room.kind==ContentKind.LIVE) C.TIME_UNSET else positionMs.coerceAtLeast(0))
         player.prepare(); player.playWhenReady=playWhenReady
@@ -107,7 +110,8 @@ class PlaybackEngine(context:Context,private val onState:(Int)->Unit,private val
         val format=player.videoFormat
         val video=if(format==null) "等待视频格式" else "${format.width} × ${format.height}  ${format.sampleMimeType.orEmpty()}"
         val state=when(player.playbackState) { Player.STATE_BUFFERING->"缓冲中"; Player.STATE_READY->if(player.playWhenReady) "播放中" else "已暂停"; Player.STATE_ENDED->"已结束"; else->"准备中" }
-        return "$state · ${if(automatic) "自动" else "手动"} ${source?.label.orEmpty()}\n$video\n$decoderName · 丢帧 $droppedFrames\n缓冲 ${"%.1f".format(Locale.ROOT,player.totalBufferedDuration.coerceAtLeast(0)/1000.0)} 秒  ·  下载估计 ${"%.2f".format(Locale.ROOT,meter.bitrateEstimate/1_000_000.0)} Mbps\n线路 ${source?.cdn.orEmpty()} / ${source?.protocol.orEmpty()}\n播放位置 ${player.currentPosition.coerceAtLeast(0)/1000} 秒"
+        val liveDelay=if(live) { val offset=player.currentLiveOffset; "\n直播延迟 ${if(offset==C.TIME_UNSET) "未知" else "%.1f 秒".format(Locale.ROOT,offset.coerceAtLeast(0)/1000.0)} · 速度 ${"%.2f".format(Locale.ROOT,player.playbackParameters.speed)}x" } else ""
+        return "$state · ${if(automatic) "自动" else "手动"} ${source?.label.orEmpty()}\n$video\n$decoderName · 丢帧 $droppedFrames\n缓冲 ${"%.1f".format(Locale.ROOT,player.totalBufferedDuration.coerceAtLeast(0)/1000.0)} 秒  ·  下载估计 ${"%.2f".format(Locale.ROOT,meter.bitrateEstimate/1_000_000.0)} Mbps\n线路 ${source?.cdn.orEmpty()} / ${source?.protocol.orEmpty()}\n播放位置 ${player.currentPosition.coerceAtLeast(0)/1000} 秒$liveDelay"
     }
     fun release() { released=true; player.release() }
 }

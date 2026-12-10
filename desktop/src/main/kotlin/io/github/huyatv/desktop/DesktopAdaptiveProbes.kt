@@ -19,7 +19,7 @@ class DesktopAdaptiveProbes {
         val next=higher.minByOrNull {it.bitrate} ?: return null
         val available=higher.filter {QualityOptions.key(it)==QualityOptions.key(next) && it.id !in excluded}
         if(available.isEmpty())return null
-        return QualityOptions.onLine(available,available.first(),current.cdn)
+        return QualityOptions.onLine(available,available.first(),current.cdn,current.protocol)
     }
     fun rollback(now:Long,bufferingSince:Long?):StreamVariant? {
         val previous=origin ?: return null

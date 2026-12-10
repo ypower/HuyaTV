@@ -13,7 +13,7 @@ kotlin {
     jvmToolchain(17)
     sourceSets.main {
         kotlin.srcDirs("src/main/kotlin", "../app/src/main/java")
-        kotlin.include("io/github/huyatv/desktop/**", "io/github/huyatv/firetv/core/**", "io/github/huyatv/firetv/data/HuyaRepository.kt", "io/github/huyatv/firetv/data/HuyaHttp.kt", "io/github/huyatv/firetv/data/HuyaAccountClient.kt", "io/github/huyatv/firetv/data/HuyaDanmakuClient.kt", "io/github/huyatv/firetv/data/RoomPresentation.kt")
+        kotlin.include("io/github/huyatv/desktop/**", "io/github/huyatv/firetv/core/**", "io/github/huyatv/firetv/data/HuyaRepository.kt", "io/github/huyatv/firetv/data/HuyaHttp.kt", "io/github/huyatv/firetv/data/HuyaAccountClient.kt", "io/github/huyatv/firetv/data/HuyaDanmakuClient.kt", "io/github/huyatv/firetv/data/HuyaPlaybackTokenClient.kt", "io/github/huyatv/firetv/data/RoomPresentation.kt")
     }
     sourceSets.test {
         kotlin.srcDirs("src/test/kotlin", "../app/src/test/java")

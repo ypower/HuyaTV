@@ -48,7 +48,10 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
     private val throughput=DesktopThroughput()
     private val progress=DesktopPlaybackProgress()
     private val probes=DesktopAdaptiveProbes()
-    private var current=AdaptivePolicy.chooseInitial(room.streams,0)
+    private var current=AdaptivePolicy.chooseInitial(room.streams,0,if(room.kind==ContentKind.LIVE)"flv" else "hls")
+    private var hasOutput=false
+    private var pausedEndpointEnded=false
+    private val liveReconnect=LiveReconnectPolicy()
     private var automatic=true
     private val failed=mutableSetOf<String>()
     private var recovering=false
@@ -146,14 +149,17 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         component.mediaPlayer().events().addMediaPlayerEventListener(object:MediaPlayerEventAdapter() {
             override fun playing(mediaPlayer:MediaPlayer)=onUi {
                 if(recovering)return@onUi
-                coordinator.phaseChanged(PlaybackPhase.READY,now());cache=100f
-                if(readySince==0L)readySince=now()
-                probes.ready()
+                cache=100f
+                if(room.kind!=ContentKind.LIVE || hasOutput) {
+                    coordinator.phaseChanged(PlaybackPhase.READY,now())
+                    if(readySince==0L)readySince=now()
+                    probes.ready()
+                }
                 applyPendingPosition()
                 if(!coordinator.playWhenReady)mediaPlayer.controls().setPause(true)
-                danmaku.setPlaying(coordinator.playWhenReady)
+                danmaku.setPlaying(coordinator.playWhenReady && (room.kind!=ContentKind.LIVE || hasOutput))
                 pause.text=if(coordinator.playWhenReady)"暂停" else "播放"
-                message("正在播放 · ${if(automatic)"自动" else "手动"} · ${QualityOptions.display(current)} · ${current.cdn}/${current.protocol.uppercase()}")
+                message(if(room.kind==ContentKind.LIVE && !hasOutput)"正在等待直播首帧…" else "正在播放 · ${if(automatic)"自动" else "手动"} · ${QualityOptions.display(current)} · ${current.cdn}/${current.protocol.uppercase()}")
             }
             override fun buffering(mediaPlayer:MediaPlayer,newCache:Float)=onUi {
                 cache=newCache
@@ -168,7 +174,13 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
                 if(coordinator.afterEnd(room.kind)==EndAction.FINISHED) {
                     ended=true;savePosition(0,0);coordinator.phaseChanged(PlaybackPhase.ENDED,now());coordinator.playIntentChanged(false,now())
                     terminalError=true;message("回放已结束 · 点击播放重新开始");pause.text="重新播放";interact()
-                } else recover("直播或轮播流已结束",forceRefresh=true,contentChanged=true)
+                } else {
+                    if(!coordinator.playWhenReady) {pausedEndpointEnded=true;return@onUi}
+                    val stableMs=if(hasOutput && readySince>0)now()-readySince else 0
+                    val cached=coordinator.playWhenReady && liveReconnect.allow(room.kind,HuyaSigner.needsRefresh(current,System.currentTimeMillis()),stableMs)
+                    if(room.kind==ContentKind.LIVE && stableMs>=30_000)coordinator.resetRecovery()
+                    recover("直播或轮播流已结束",forceRefresh=!cached,contentChanged=true,cachedCurrent=cached)
+                }
             }
         })
         component.mediaPlayer().audio().setVolume(80)
@@ -203,12 +215,12 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         generation++;future?.cancel(true);future=null;recoveryTimer?.stop();recoveryTimer=null;recovering=false;refreshing=false
     }
     private fun switchSource(stream:StreamVariant) {
-        val previous=position();cancelPending();probes.reset();failed.clear();coordinator.resetRecovery();open(stream,previous)
+        val previous=position();cancelPending();probes.reset();liveReconnect.reset();failed.clear();coordinator.resetRecovery();open(stream,previous)
     }
     private fun open(stream:StreamVariant,position:Long) {
         if(closed)return
         generation++
-        current=stream;terminalError=false;ended=false;cache=0f;readySince=0L;displayedFrames=0;playedAudioBuffers=0
+        current=stream;terminalError=false;ended=false;pausedEndpointEnded=false;hasOutput=false;cache=0f;readySince=0L;displayedFrames=0;playedAudioBuffers=0
         pendingPosition=if(room.kind==ContentKind.LIVE)0 else position.coerceAtLeast(0)
         opened=now()
         if(pendingPosition>0)seekAcknowledgement.request(pendingPosition,opened)else seekAcknowledgement.clear()
@@ -217,7 +229,8 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         line.text="${stream.cdn.ifBlank {"默认线路"}} / ${stream.protocol.uppercase()}"
         message("正在连接 ${stream.cdn} · ${stream.label}…");interact()
         diagnostics.record("source ${room.kind} ${stream.cdn}/${stream.protocol}/${stream.label}; position=$pendingPosition play=${coordinator.playWhenReady}")
-        val opts=mutableListOf(":http-user-agent=${HuyaHttp.USER_AGENT}",":http-referrer=https://www.huya.com/",":network-caching=2500",":live-caching=2500",":http-reconnect")
+        val cacheMs=if(room.kind==ContentKind.LIVE)1500 else 2500
+        val opts=mutableListOf(":http-user-agent=${HuyaHttp.playbackUserAgent(stream)}",":http-referrer=https://www.huya.com/",":network-caching=$cacheMs",":live-caching=$cacheMs",":http-reconnect")
         if(pendingPosition>0)opts+=":start-time=${pendingPosition/1000.0}"
         if(!coordinator.playWhenReady)opts+=":start-paused"
         if(!component.mediaPlayer().media().play(stream.url,*opts.toTypedArray()))showError("播放源无法打开，请点击重新连接")
@@ -239,8 +252,10 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
     private fun togglePause() {
         val wantsPlay=!coordinator.playWhenReady;coordinator.playIntentChanged(wantsPlay,now())
         probes.reset();readySince=0;progress.reset(now(),position())
-        if(wantsPlay && ended) {cancelPending();failed.clear();coordinator.resetRecovery();open(current,0)}
-        else {component.mediaPlayer().controls().setPause(!wantsPlay);danmaku.setPlaying(wantsPlay && !recovering)}
+        if(wantsPlay && pausedEndpointEnded) {
+            pausedEndpointEnded=false;cancelPending();liveReconnect.reset();coordinator.resetRecovery();refreshSource(true)
+        } else if(wantsPlay && ended) {cancelPending();failed.clear();coordinator.resetRecovery();open(current,0)}
+        else {component.mediaPlayer().controls().setPause(!wantsPlay);danmaku.setPlaying(wantsPlay && !recovering && (room.kind!=ContentKind.LIVE || hasOutput))}
         if(!wantsPlay)saveCurrentPosition()
         pause.text=if(wantsPlay)"暂停" else "播放";interact()
     }
@@ -249,10 +264,10 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         menu.show(button,0,-menu.preferredSize.height)
     }
     private fun qualityMenu():Unit=popup(quality) {menu->
-        menu.add(JCheckBoxMenuItem("自动 · 自适应画质",automatic).apply {addActionListener {automatic=true;switchSource(AdaptivePolicy.chooseInitial(room.streams,throughput.bps))}})
+        menu.add(JCheckBoxMenuItem("自动 · 稳定优先",automatic).apply {addActionListener {automatic=true;switchSource(AdaptivePolicy.chooseInitial(room.streams,0,if(room.kind==ContentKind.LIVE)"flv" else "hls"))}})
         QualityOptions.choices(room.streams).forEach {option->
             menu.add(JCheckBoxMenuItem(QualityOptions.display(option),!automatic && QualityOptions.key(option)==QualityOptions.key(current)).apply {
-                addActionListener {automatic=false;switchSource(QualityOptions.onLine(room.streams,option,current.cdn))}
+                addActionListener {automatic=false;switchSource(QualityOptions.onLine(room.streams,option,current.cdn,current.protocol))}
             })
         }
     }
@@ -295,7 +310,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         val text=JTextArea(diagnostics.recent().ifBlank {"暂无错误记录"},18,85).apply {isEditable=false;font=Theme.font(13);lineWrap=true;wrapStyleWord=true;caretPosition=0}
         JOptionPane.showMessageDialog(frame,JScrollPane(text),"最近播放信息",JOptionPane.PLAIN_MESSAGE)
     }
-    fun diagnosticsSnapshot()="${room.kind} · ${if(automatic)"自动" else "手动"} · ${current.label}\n${current.cdn} / ${current.protocol.uppercase()} · ${current.height}p · ${current.bitrate/1000} kbps\n位置 ${formatTime(position())} · 播放意图 ${coordinator.playWhenReady} · 重试 ${coordinator.recoveryAttempts}/8\n$statsText\n自动升档：基于稳定播放探测（非带宽容量测量）；卡顿回退后冷却120秒\n弹幕 ${danmaku.status} · ${danmaku.density.title}/${danmaku.area.title}\n${bullets.snapshot()}"
+    fun diagnosticsSnapshot()="${room.kind} · ${if(automatic)"自动" else "手动"} · ${current.label}\n${current.cdn} / ${current.protocol.uppercase()} · ${current.height}p · ${current.bitrate/1000} kbps\n位置 ${formatTime(position())} · 播放意图 ${coordinator.playWhenReady} · 重试 ${coordinator.recoveryAttempts}/8\n$statsText\n自动：稳定优先；缺少带宽余量测量时不主动升档，可手动选择更高画质\n弹幕 ${danmaku.status} · ${danmaku.density.title}/${danmaku.area.title}\n${bullets.snapshot()}"
     private fun position()=seekAcknowledgement.target ?: pendingPosition.takeIf {it>0} ?: component.mediaPlayer().status().time().coerceAtLeast(0)
     private fun seekTo(position:Long) {
         if(room.kind==ContentKind.LIVE)return
@@ -309,22 +324,22 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         savePosition(target,length);interact()
     }
     private fun retry() {
-        val previous=if(ended)0 else position();cancelPending();probes.reset();failed.clear();coordinator.resetRecovery()
+        val previous=if(ended)0 else position();cancelPending();probes.reset();liveReconnect.reset();failed.clear();coordinator.resetRecovery()
         if(ended)coordinator.playIntentChanged(true,now())
         pendingPosition=previous;refreshSource(false)
     }
-    private fun recover(reason:String,preferLower:Boolean=false,forceRefresh:Boolean=false,contentChanged:Boolean=false) {
+    private fun recover(reason:String,preferLower:Boolean=false,forceRefresh:Boolean=false,contentChanged:Boolean=false,cachedCurrent:Boolean=false) {
         if(recovering || closed)return
         probes.trouble(now())
         diagnostics.record("$reason; ${current.cdn}/${current.protocol}/${current.label}")
         if(!coordinator.playWhenReady) {showError("$reason · 点击重新连接重试");return}
-        cancelPending();failed.add(current.id)
+        cancelPending();if(!cachedCurrent)failed.add(current.id)
         if(!coordinator.beginRecovery()) {showError("多次尝试后仍无法播放，请查看错误信息并重新连接");return}
         val sourceKey=current.id+"|"+runCatching {java.net.URI(current.url).rawPath}.getOrDefault("")
-        val target=if(forceRefresh)null else RecoveryPolicy.next(room.streams,current,failed,automatic,room.kind,position(),coordinator.playWhenReady,preferLower)
+        val target=if(cachedCurrent)RecoveryTarget(current,0,coordinator.playWhenReady) else if(forceRefresh)null else RecoveryPolicy.next(room.streams,current,failed,automatic,room.kind,position(),coordinator.playWhenReady,preferLower)
         if(target==null && coordinator.allowAuthRefresh(sourceKey))diagnostics.record("first URL refresh for source identity")
         recovering=true;danmaku.setPlaying(false)
-        val token=generation;val delay=(coordinator.recoveryAttempts*1500).coerceAtMost(15_000)
+        val token=generation;val delay=if(cachedCurrent)500 else (coordinator.recoveryAttempts*1500).coerceAtMost(15_000)
         message("$reason · 正在${if(target==null)"刷新播放地址" else "切换线路或清晰度"}（${coordinator.recoveryAttempts}/8）")
         recoveryTimer=Timer(delay) {
             recoveryTimer?.stop();recoveryTimer=null
@@ -340,20 +355,31 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         val token=generation;val before=current;val oldRoom=room
         if(!background) {recovering=true;danmaku.setPlaying(false);message("正在刷新播放地址…")}
         future=executor.submit {
-            val result=runCatching {if(oldRoom.kind==ContentKind.VOD)repository.loadVideo(oldRoom.videoId.ifBlank {oldRoom.id}) else repository.loadRoom(oldRoom.id)}
+            val result=runCatching {if(oldRoom.kind==ContentKind.VOD)repository.loadVideo(oldRoom.videoId.ifBlank {oldRoom.id}) else repository.loadPlaybackRoom(oldRoom.id)}
             onUi {
                 if(token!=generation || current.id!=before.id)return@onUi
                 refreshing=false;recovering=false
                 result.fold(onSuccess={updated->
-                    val changed=contentChanged || oldRoom.kind!=updated.kind || oldRoom.videoId!=updated.videoId
-                    val chosen=RecoveryPolicy.refreshed(updated.streams,before,automatic,throughput.bps,changed)
+                    val changed=coordinator.contentChanged(oldRoom.kind,oldRoom.videoId,updated.kind,updated.videoId)
+                    val chosen=RecoveryPolicy.refreshed(updated.streams,before,automatic,0,changed,if(updated.kind==ContentKind.LIVE)"flv" else "hls")
+                    if(background && !changed && hasOutput && !terminalError && PlaybackLeasePolicy.isNativeFlv(before) && (chosen==null || !PlaybackLeasePolicy.isNativeFlv(chosen))) {
+                        // A failed credential prefetch must not replace a healthy native connection
+                        // with the short-lived web fallback. The existing throttle permits retry.
+                        diagnostics.record("native credential prefetch unavailable; keeping active connection")
+                        return@fold
+                    }
                     if(chosen==null)showError("当前清晰度暂时不可用，请选择其他清晰度")
                     else {
                         val previous=position();room=updated
                         seek.isVisible=room.kind!=ContentKind.LIVE;resumeDanmakuIfForeground()
-                        if(changed) {failed.clear();probes.reset()}
-                        diagnostics.record(if(background)"live token refreshed (VLC reopens source)" else "metadata refreshed")
-                        open(chosen,if(changed)updated.initialPositionMs else previous)
+                        if(changed) {failed.clear();probes.reset();liveReconnect.reset()}
+                        if(background && !changed && PlaybackLeasePolicy.canRetainConnection(before,chosen)) {
+                            current=chosen
+                            diagnostics.record("native credentials refreshed; active connection retained")
+                        } else {
+                            diagnostics.record(if(background)"live token refreshed (source replaced)" else "metadata refreshed")
+                            open(chosen,if(changed || (contentChanged && updated.kind==ContentKind.LOOP))updated.initialPositionMs else previous)
+                        }
                     }
                 },onFailure={error->
                     diagnostics.record("metadata: ${error.message}")
@@ -376,49 +402,57 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         val now=now();val media=component.mediaPlayer();val time=position();val length=media.status().length()
         timing.text=if(room.kind==ContentKind.LIVE)"直播 · ${formatTime(time)}" else "${formatTime(time)} / ${formatTime(length)}"
         if(!seek.valueIsAdjusting && length>0)seekBinding.update((time*1000/length).toInt().coerceIn(0,1000))
-        danmaku.setPlaying(coordinator.playWhenReady && media.status().isPlaying && !recovering && !terminalError)
+        danmaku.setPlaying(coordinator.playWhenReady && media.status().isPlaying && !recovering && !terminalError && (room.kind!=ContentKind.LIVE || hasOutput))
         if(now-lastStats>1000) {
             lastStats=now
             runCatching {media.media().info().statistics()}.getOrNull()?.let {stats->
-                throughput.update(now,stats.inputBytesRead().toLong() and 0xffffffffL)
+                throughput.updateNative(now,stats.inputBytesRead(),stats.demuxBytesRead())
+                if(stats.picturesDisplayed()>0 || stats.audioBuffersPlayed()>0)hasOutput=true
                 if(coordinator.playWhenReady && (stats.picturesDisplayed()>displayedFrames || stats.audioBuffersPlayed()>playedAudioBuffers))progress.activity(now)
                 displayedFrames=stats.picturesDisplayed();playedAudioBuffers=stats.audioBuffersPlayed()
                 statsText="VLC 输入吞吐 ${throughput.bps/1000} kbps（已接收速率，非可用带宽）\n解码帧 ${stats.decodedVideo()} · 丢帧 ${stats.picturesLost()} · 缓冲 ${cache.toInt()}%（VLC 未提供缓冲时长）"
             }
         }
         val stalled=progress.buffering(now,media.status().time().coerceAtLeast(0),coordinator.playWhenReady,cache)
+        val startupPending=room.kind==ContentKind.LIVE && StartupPolicy.waiting(now,opened,hasOutput)
         if(!recovering && !refreshing && !terminalError && seekAcknowledgement.target==null && coordinator.playWhenReady) {
-            if(stalled) {
+            if(startupPending) {
+                // Waiting for the first live keyframe is not a rebuffer after playback.
+            } else if(stalled) {
                 if(coordinator.bufferingSince==null) {
                     coordinator.phaseChanged(PlaybackPhase.BUFFERING,now);readySince=0
                     if(probes.origin==null)probes.trouble(now)
                 }
             } else if(media.status().isPlaying) {
                 coordinator.phaseChanged(PlaybackPhase.READY,now)
-                if(readySince==0L)readySince=now
+                if(readySince==0L) {
+                    readySince=now
+                    message("正在播放 · ${if(automatic)"自动" else "手动"} · ${QualityOptions.display(current)} · ${current.cdn}/${current.protocol.uppercase()}")
+                }
                 probes.ready()
             }
         }
-        if(!recovering && !refreshing && !terminalError && seekAcknowledgement.target==null && coordinator.playWhenReady) {
+        if(!recovering && !refreshing && !terminalError && !startupPending && seekAcknowledgement.target==null && coordinator.playWhenReady) {
             val since=coordinator.bufferingSince
             val rollback=probes.rollback(now,since)
             if(rollback!=null) {
                 diagnostics.record("stable-playback probe stalled; restoring previous quality")
                 failed.add(current.id)
-                open(QualityOptions.onLine(room.streams,rollback,current.cdn),position())
+                open(QualityOptions.onLine(room.streams,rollback,current.cdn,current.protocol),position())
             } else if(coordinator.frequentStalls(now,opened))recover("短时间内多次缓冲",preferLower=true)
             else if(since!=null && now-since>12_000 && now-opened>12_000)recover("缓冲时间较长",preferLower=true)
             else if(automatic && since!=null && now-opened>10_000) {
-                AdaptivePolicy.decide(room.streams,current,PlaybackSample(now,0,throughput.bps,true,room.kind==ContentKind.LIVE),opened,true,failed)?.let {next->
+                AdaptivePolicy.decide(room.streams,current,PlaybackSample(now,0,0,true,room.kind==ContentKind.LIVE),opened,true,failed)?.let {next->
                     probes.trouble(now);diagnostics.record("automatic downshift after input/buffering sample");open(next,position())
                 }
             } else if(media.status().isPlaying) {
-                probes.candidate(room.streams,current,automatic,throughput.bps>0,now,opened,readySince,failed)?.let {next->
+                // VLC exposes consumed media rate, not spare capacity; it cannot authorize a speculative upgrade.
+                probes.candidate(room.streams,current,automatic,false,now,opened,readySince,failed)?.let {next->
                     diagnostics.record("stable-playback probe ${current.label} -> ${next.label}; no capacity estimate")
                     probes.begin(current);open(next,position())
                 }
             }
-            if(room.kind==ContentKind.LIVE && now-lastAuthRefresh>15_000 && HuyaSigner.needsRefresh(current.url,System.currentTimeMillis()))refreshSource(false,background=true)
+            if(room.kind==ContentKind.LIVE && now-lastAuthRefresh>15_000 && HuyaSigner.needsRefresh(current,System.currentTimeMillis()))refreshSource(false,background=true)
             if(media.status().isPlaying && readySince>0 && now-readySince>120_000) {failed.clear();coordinator.resetRecovery()}
         }
         if(now-lastSaved>10_000 && seekAcknowledgement.target==null) {lastSaved=now;saveCurrentPosition();if(showStats)diagnostics.record(statsText)}

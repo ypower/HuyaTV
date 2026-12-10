@@ -77,7 +77,7 @@ public class NativeParityProbe {
         String mode=args[0],id=args[1];Path dir=Path.of(args[2]).toAbsolutePath();Files.createDirectories(dir);
         var evidence=new ArrayList<String>();var executor=Executors.newFixedThreadPool(3);
         try(var session=new HuyaSession()) {
-            var repo=new HuyaRepository(url->session.get(url));var room=mode.equals("vod")?repo.loadVideo(id):repo.loadRoom(id);
+            var repo=new HuyaRepository(url->session.get(url));var room=mode.equals("vod")?repo.loadVideo(id):repo.loadPlaybackRoom(id);
             try(var test=new WindowPlayer(room,repo,executor,dir.resolve("state"))) {
                 var player=test.player;test.decoded();
                 evidence.add("kind="+room.getKind()+" decoded_video="+test.component.mediaPlayer().media().info().statistics().decodedVideo());

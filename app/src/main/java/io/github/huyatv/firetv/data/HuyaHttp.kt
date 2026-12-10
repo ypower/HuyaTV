@@ -10,6 +10,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 object HuyaHttp {
+    fun playbackUserAgent(source:io.github.huyatv.firetv.core.StreamVariant):String =
+        if(io.github.huyatv.firetv.core.PlaybackLeasePolicy.isNativeFlv(source)) io.github.huyatv.firetv.core.HuyaPlaybackTokenCodec.NATIVE_MEDIA_USER_AGENT else USER_AGENT
     const val USER_AGENT="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     val apiClient:OkHttpClient=OkHttpClient.Builder().connectTimeout(8,TimeUnit.SECONDS).readTimeout(15,TimeUnit.SECONDS).callTimeout(25,TimeUnit.SECONDS).retryOnConnectionFailure(true).build()
     // Live FLV connections are long-lived: they must not inherit the API's call deadline.
