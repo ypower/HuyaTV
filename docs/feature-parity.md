@@ -1,0 +1,22 @@
+# Android / Windows feature contract
+
+The user requires future functional changes to be implemented and verified on both targets in the same iteration. UI layouts may follow each platform's input conventions; the features and data semantics must agree.
+
+| Feature | Shared behavior / release acceptance |
+| --- | --- |
+| Sources | Huya live rooms, room loops, paged historical video catalogue, direct official room/video links; no Douyu/Bilibili |
+| Quality | Backend names and order, distinct same-rate gears, current-quality CDN/protocol switching, no1080p cap, decoder capability respected |
+| Playback | Auto/manual quality, bounded source recovery, token refresh, pause/seek intent preserved, diagnostics and actionable retry |
+| History | Standalone VOD resume persists across app restarts; near-end records clear; room loops use current server position |
+| Idle controls | Five seconds without interaction clears ordinary playback chrome in windowed/fullscreen playback; input wakes it; errors and dialogs remain usable |
+| Account | Official Huya APP QR login, real profile nickname, cancellation/expiry/re-login/logout; encrypted local session, no bundled credentials |
+| Following | Automatic pull after login and periodic foreground refresh, visible manual bidirectional sync, add while logged in pushes follow |
+| Deletion | Local-only removal remains hidden after future pulls; account unfollow is an explicit confirmed action; private local pins stay local |
+| Synchronization | Durable account-scoped versioned intents, bounded retry, server readback before success, no stale-result commit, no resurrection of phone-unfollowed linked local copies |
+| Home | Cover matrix with status/title, account name and sync status, room entry, keyboard/remote/card management and paging/scalable scrolling |
+| Danmaku | Off for each newly opened player; density sparse/rich, area top/bottom/full, persisted display settings, bounded noncolliding text, no chat sending |
+| Danmaku lifecycle | Connect only while enabled, close sockets/tasks on exit/background, stop/clear display during pause/buffer, receive errors independent of video |
+| Shared limitation | Standalone historical videos currently lack a verified historical danmaku source. Show an explicit unavailable message; never insert present live-room chat into old recordings |
+| Delivery | APK + Windows x64 EXE portable ZIP + common matching source + validation, one root version definition |
+
+`scripts/verify-both.ps1` runs the Android and Windows automated gates together. Native decode/overlay/fullscreen and real account operations also require the corresponding integration probes or user acceptance; test doubles alone must not be reported as hardware/account verification.

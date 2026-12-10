@@ -1,6 +1,8 @@
 # 虎牙 TV · Fire TV 测试版
 
-为 Fire TV / Android TV 重建的原生客户端，包名 `io.github.huyatv.firetv`，版本 `1.0.0-test5`。只包含虎牙房间、直播、房间轮播、历史回放与收藏，不包含斗鱼和 B 站功能。
+为Fire TV / Android TV和Windows x64重建的虎牙客户端，Android包名 `io.github.huyatv.firetv`，版本 `1.0.0-test6`。只包含虎牙房间、直播、房间轮播、历史回放与收藏，不包含斗鱼和B站功能。
+
+test6将APK的账号、双向收藏、后台画质、弹幕、清屏、回放续播与诊断同步到Windows。用户要求以后两端同步修改，已写入[项目规则](AGENTS.md)、[功能清单](docs/feature-parity.md)及联合验证脚本`scripts/verify-both.ps1`；两端读取同一份版本定义`version.properties`。实际验证范围以交付报告为准。
 
 test5 画质菜单按后台提供的名称和顺序显示，合并同一档位的线路，不补充分辨率名称、不设1080p上限。新增按账号隔离的双向收藏同步、本机删除和取消虎牙关注；新增默认关闭的直播/房间轮播弹幕，提供精简/丰富两档密度及顶部/底部/全屏位置。详见 [本版验证与限制](docs/test5-validation.md)。
 
@@ -8,7 +10,7 @@ test5 画质菜单按后台提供的名称和顺序显示，合并同一档位�
 
 本版加入原创虎头播放图标、Android 自适应图标和 16:9 电视横幅，详见 [图标资源](docs/branding.md)。
 
-test3 将首页和回放页改为 16:9 封面矩阵，增加真正的虎牙 APP 扫码登录与关注自动同步，播放控制层闲置 5 秒自动隐藏。新增 [Windows x64 桌面预览版](desktop/README.md)，复用 Kotlin 取流、签名和恢复策略，使用 VLC 原生解码。两端界面分别实现；修改 Windows 界面不会自动修改电视界面。
+test3将首页和回放页改为16:9封面矩阵，加入真正的虎牙APP扫码登录与自动同步，控制层闲置5秒隐藏。[Windows x64桌面版](desktop/README.md)复用Kotlin核心、使用VLC原生解码。两端保留各自的原生控件，从test6起每次功能修改同时完成两端适配与验证。
 
 ## 使用
 

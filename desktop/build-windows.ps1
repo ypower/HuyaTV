@@ -2,9 +2,11 @@ param(
     [string]$Jdk = (Join-Path $PSScriptRoot '..\..\tools\temurin17\jdk-17.0.21.1+2'),
     [string]$Gradle = (Join-Path $PSScriptRoot '..\..\tools\gradle\gradle-8.13\bin\gradle.bat'),
     [string]$Vlc = (Join-Path $PSScriptRoot '..\..\huya-desktop-deps\vlc-3.0.23'),
-    [string]$OutputZip = ''
+    [string]$OutputZip = '',
+    [string]$ImageRoot = ''
 )
 $ErrorActionPreference='Stop'
+$release=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../version.properties')|ConvertFrom-StringData
 $env:JAVA_HOME=(Resolve-Path -LiteralPath $Jdk).Path
 $env:GRADLE_USER_HOME=Join-Path $PSScriptRoot '..\..\gradle-home'
 $networkArgs=@()
@@ -18,14 +20,14 @@ if(!(Test-Path -LiteralPath $runtime)) {
     & (Join-Path $env:JAVA_HOME 'bin\jlink.exe') --add-modules java.base,java.desktop,java.logging,java.naming,java.management,jdk.unsupported,jdk.crypto.ec,java.net.http,java.security.jgss --strip-debug --no-header-files --no-man-pages --compress=2 --output $runtime
     if($LASTEXITCODE -ne 0) { throw 'jlink failed' }
 }
-$portable=Join-Path $build 'portable'
+$portable=if($ImageRoot){[IO.Path]::GetFullPath($ImageRoot)}else{Join-Path $build ('portable/'+$release.versionName)}
 if(Test-Path -LiteralPath (Join-Path $portable 'HuyaTV')) { throw 'build/portable/HuyaTV already exists; choose a clean build directory before packaging' }
 New-Item -ItemType Directory -Force -Path $portable | Out-Null
-& (Join-Path $env:JAVA_HOME 'bin\jpackage.exe') --type app-image --name HuyaTV --app-version 0.1.0 --vendor 'HuyaTV Preview' --description 'Huya TV Windows x64 preview' --icon (Join-Path $PSScriptRoot 'huya.ico') --dest $portable --input (Join-Path $build 'install\HuyaTV\lib') --main-jar HuyaTV.jar --main-class io.github.huyatv.desktop.MainKt --runtime-image $runtime --java-options '-Dfile.encoding=UTF-8' --java-options '-Djava.net.useSystemProxies=true'
+& (Join-Path $env:JAVA_HOME 'bin\jpackage.exe') --type app-image --name HuyaTV --app-version $release.windowsAppVersion --vendor 'HuyaTV Preview' --description ('Huya TV Windows x64 '+$release.versionName) --icon (Join-Path $PSScriptRoot 'huya.ico') --dest $portable --input (Join-Path $build 'install\HuyaTV\lib') --main-jar HuyaTV.jar --main-class io.github.huyatv.desktop.MainKt --runtime-image $runtime --java-options '-Dfile.encoding=UTF-8' --java-options '-Djava.net.useSystemProxies=true'
 $image=Join-Path $portable 'HuyaTV'
 if($LASTEXITCODE -ne 0) {
     Write-Output 'jpackage validation failed; using official JDK image builder with an actual workspace write probe.'
-    & (Join-Path $env:JAVA_HOME 'bin\java.exe') --add-modules jdk.jpackage --add-opens jdk.jpackage/jdk.jpackage.internal=ALL-UNNAMED (Join-Path $PSScriptRoot 'PackageImage.java') (Join-Path $build 'install\HuyaTV\lib') $image (Join-Path $build 'jpackage-tmp') (Join-Path $PSScriptRoot 'huya.ico')
+    & (Join-Path $env:JAVA_HOME 'bin\java.exe') --add-modules jdk.jpackage --add-opens jdk.jpackage/jdk.jpackage.internal=ALL-UNNAMED (Join-Path $PSScriptRoot 'PackageImage.java') (Join-Path $build 'install\HuyaTV\lib') $image (Join-Path $build 'jpackage-tmp') (Join-Path $PSScriptRoot 'huya.ico') $release.windowsAppVersion
     if($LASTEXITCODE -ne 0) { throw 'JDK image builder fallback failed' }
     Copy-Item -LiteralPath $runtime -Destination (Join-Path $image 'runtime') -Recurse
 }

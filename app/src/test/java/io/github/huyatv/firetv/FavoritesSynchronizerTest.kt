@@ -100,4 +100,66 @@ class FavoritesSynchronizerTest {
         r.api.follows["13579"]=HuyaFollow("13579","主播","","",true,"500");r.run()
         assertEquals(listOf("13579"),r.visible())
     }
+    @Test fun unresolvedAliasUnfollowMustResolveBeforeAcknowledgingANumericSnapshot() {
+        val r=Rig();r.api.canonical="13579";r.api.follows["13579"]=HuyaFollow("13579","主播","","",true,"500")
+        r.changes.enqueue("100",SavedRoom("room_alias","主播"),false);r.run()
+        assertTrue("An unresolved alias is not proof that its canonical room was unfollowed",r.api.follows.isEmpty())
+        assertTrue(r.visible().isEmpty());assertTrue(r.changes.pending("100").isEmpty())
+    }
+    @Test fun failedAliasResolutionKeepsUnfollowPendingAndTheLocalAliasHidden() {
+        val r=Rig();r.api.canonical="13579";r.api.fail=true;r.local.add("room_alias","主播")
+        r.changes.enqueue("100",SavedRoom("room_alias","主播"),false);r.run()
+        assertEquals(1,FavoriteChanges(r.ctx).pending("100").size);assertTrue(r.visible().isEmpty())
+        r.api.fail=false;r.run();assertTrue(r.changes.pending("100").isEmpty())
+    }
+    @Test fun resolvingAnOlderAliasFollowCannotReplayAfterTheNewerCanonicalUnfollow() {
+        val r=Rig();r.api.canonical="13579";r.api.follows["13579"]=HuyaFollow("13579","主播","","",true,"500")
+        r.changes.enqueue("100",SavedRoom("room_alias","主播"),true)
+        r.changes.enqueue("100",SavedRoom("13579","主播"),false)
+        val other=r.changes.enqueue("200",SavedRoom("room_alias","主播"),true)
+        r.run();r.run()
+        assertTrue("Retry must preserve the newer explicit unfollow",r.api.follows.isEmpty())
+        assertTrue(r.changes.pending("100").isEmpty())
+        assertEquals(listOf(other),FavoriteChanges(r.ctx).pending("200"))
+    }
+    @Test fun resolvingAnOlderAliasUnfollowCannotReplayAfterTheNewerCanonicalFollow() {
+        val r=Rig();r.api.canonical="13579"
+        r.changes.enqueue("100",SavedRoom("room_alias","主播"),false)
+        r.changes.enqueue("100",SavedRoom("13579","主播"),true)
+        r.run();r.run()
+        assertEquals(setOf("13579"),r.api.follows.keys)
+        assertTrue(r.changes.pending("100").isEmpty())
+    }
+    @Test fun knownAliasesShareOneLatestIntentAndAnOlderResponseCannotAcknowledgeIt() {
+        val r=Rig();r.api.canonical="13579";r.changes.rememberCanonical("100","room_alias","13579")
+        r.changes.enqueue("100",SavedRoom("room_alias","主播"),true);val old=r.sync.load("100")
+        val latest=r.changes.enqueue("100",SavedRoom("13579","主播"),false)
+        r.sync.commit(old)
+        assertEquals(listOf(latest),r.changes.pending("100"))
+        r.run();assertTrue(r.api.follows.isEmpty());assertTrue(r.changes.pending("100").isEmpty())
+    }
+    @Test fun aliasChainsResolveToOneTargetAndCannotBeTurnedIntoCycles() {
+        val r=Rig();r.changes.rememberCanonical("100","first_alias","second_alias")
+        r.changes.rememberCanonical("100","second_alias","13579")
+        r.changes.rememberCanonical("100","13579","first_alias")
+        assertEquals("13579",FavoriteChanges(r.ctx).canonical("100","first_alias"))
+        assertEquals("13579",r.changes.canonical("100","13579"))
+    }
+    @Test fun manualMergeOfAKnownAliasCannotReplaceAPendingCanonicalUnfollow() {
+        val r=Rig();r.api.canonical="13579";r.local.add("room_alias","主播")
+        r.changes.rememberCanonical("100","room_alias","13579")
+        r.changes.enqueue("100",SavedRoom("13579","主播"),false)
+        r.changes.enqueueLocal("100",r.local.rooms());r.run();r.run()
+        assertTrue("Merging local aliases must preserve explicit pending removal",r.api.follows.isEmpty())
+        assertTrue(r.changes.pending("100").isEmpty())
+    }
+    @Test fun repeatedExplicitAliasFollowRemainsNewerThanAnUnresolvedCanonicalUnfollow() {
+        val r=Rig();r.api.canonical="13579"
+        r.changes.enqueue("100",SavedRoom("room_alias","主播"),true)
+        r.changes.enqueue("100",SavedRoom("13579","主播"),false)
+        r.changes.enqueue("100",SavedRoom("room_alias","主播"),true)
+        r.run();r.run()
+        assertEquals("The last explicit follow must win after resolving aliases",setOf("13579"),r.api.follows.keys)
+        assertTrue(r.changes.pending("100").isEmpty())
+    }
 }

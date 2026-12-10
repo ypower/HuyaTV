@@ -2,6 +2,7 @@ package io.github.huyatv.desktop
 
 import io.github.huyatv.firetv.core.StreamVariant
 import io.github.huyatv.firetv.core.Inputs
+import io.github.huyatv.firetv.core.QualityOptions
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonParser
 import java.nio.file.*
@@ -41,10 +42,11 @@ class FavoritesStore(private val file:Path, private val seedDefault:Boolean=true
     }
 }
 object DesktopPlaybackOptions {
+    fun lines(streams:List<StreamVariant>,current:StreamVariant)=streams.filter {QualityOptions.key(it)==QualityOptions.key(current)}.distinctBy {it.id}
     fun chooseLine(streams:List<StreamVariant>, current:StreamVariant, cdn:String):StreamVariant? =
-        streams.filter { it.bitrate==current.bitrate && it.cdn==cdn }.sortedBy { if(it.protocol=="hls") 0 else 1 }.firstOrNull()
+        lines(streams,current).filter {it.cdn==cdn}.sortedBy {if(it.protocol=="hls")0 else 1}.firstOrNull()
 }
 object ControlVisibility {
     fun visible(fullscreen:Boolean, playing:Boolean, menuOpen:Boolean, now:Long, lastInteraction:Long)=
-        !fullscreen || !playing || menuOpen || now-lastInteraction<5000
+        !playing || menuOpen || now-lastInteraction<5000
 }

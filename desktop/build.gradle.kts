@@ -1,17 +1,23 @@
+import java.util.Properties
+
 plugins {
     kotlin("jvm") version "2.3.0"
     application
 }
+val releaseVersion=Properties().apply {file("../version.properties").inputStream().use {load(it)}}
+version=releaseVersion.getProperty("versionName")
+tasks.named<Jar>("jar") {archiveFileName.set("HuyaTV.jar")}
+tasks.processResources {from("../version.properties")}
 
 kotlin {
     jvmToolchain(17)
     sourceSets.main {
         kotlin.srcDirs("src/main/kotlin", "../app/src/main/java")
-        kotlin.include("io/github/huyatv/desktop/**", "io/github/huyatv/firetv/core/**", "io/github/huyatv/firetv/data/HuyaRepository.kt", "io/github/huyatv/firetv/data/HuyaHttp.kt", "io/github/huyatv/firetv/data/HuyaAccountClient.kt", "io/github/huyatv/firetv/data/HuyaDanmakuClient.kt")
+        kotlin.include("io/github/huyatv/desktop/**", "io/github/huyatv/firetv/core/**", "io/github/huyatv/firetv/data/HuyaRepository.kt", "io/github/huyatv/firetv/data/HuyaHttp.kt", "io/github/huyatv/firetv/data/HuyaAccountClient.kt", "io/github/huyatv/firetv/data/HuyaDanmakuClient.kt", "io/github/huyatv/firetv/data/RoomPresentation.kt")
     }
     sourceSets.test {
         kotlin.srcDirs("src/test/kotlin", "../app/src/test/java")
-        kotlin.include("io/github/huyatv/desktop/**", "io/github/huyatv/firetv/core/**")
+        kotlin.include("io/github/huyatv/desktop/**", "io/github/huyatv/firetv/core/**", "io/github/huyatv/firetv/RoomPresentationTest.kt")
     }
 }
 

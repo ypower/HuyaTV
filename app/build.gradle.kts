@@ -1,4 +1,7 @@
+import java.util.Properties
+
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+val releaseVersion=Properties().apply {rootProject.file("version.properties").inputStream().use {load(it)}}
 android {
     namespace = "io.github.huyatv.firetv"
     compileSdk = 36
@@ -7,8 +10,8 @@ android {
         applicationId = "io.github.huyatv.firetv"
         minSdk = 24
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.0.0-test5"
+        versionCode = releaseVersion.getProperty("versionCode").toInt()
+        versionName = releaseVersion.getProperty("versionName")
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

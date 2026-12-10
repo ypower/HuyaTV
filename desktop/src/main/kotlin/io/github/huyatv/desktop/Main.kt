@@ -21,7 +21,7 @@ fun main(args:Array<String>) {
     Theme.install()
     val rendering=args.firstOrNull()=="--render"
     val state=if(rendering) Paths.get("build/preview-state/rooms.json") else defaultStatePath()
-    val app=DesktopApp(FavoritesStore(state),rendering)
+    val app=DesktopApp(FavoritesStore(state),rendering,state.toAbsolutePath().parent)
     if(rendering) {
         app.preparePreview()
         SwingUtilities.invokeAndWait {
@@ -39,7 +39,7 @@ private fun layoutTree(component:Container) { component.doLayout(); component.co
 private fun defaultStatePath():Path = System.getProperty("huyatv.stateDir")?.let { Paths.get(it,"rooms.json") }
     ?: Paths.get(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"),"HuyaTV","rooms.json")
 
-class DesktopApp(private val store:FavoritesStore,private val rendering:Boolean=false) {
+class DesktopApp @JvmOverloads constructor(private val store:FavoritesStore,private val rendering:Boolean=false,private val stateDir:Path=defaultStatePath().toAbsolutePath().parent) {
     val root=Theme.panel()
     private var frame:JFrame?=null
     private val executor=Executors.newFixedThreadPool(4) { r -> Thread(r,"huya-desktop-io").apply { isDaemon=true } }
@@ -51,48 +51,77 @@ class DesktopApp(private val store:FavoritesStore,private val rendering:Boolean=
     private val images=java.util.concurrent.ConcurrentHashMap<String,BufferedImage>()
     private var lastRoom="29385237"
     private var showingCatalogue=false
+    private var entryExpanded=false
+    private var homePage=0
+    private var closed=false
+    private var openingMedia=false
+    private val account by lazy {DesktopAccountController(stateDir,store) {
+        if(!closed && !openingMedia && player==null && !showingCatalogue)showHome(false)
+    }}
+    private val followingTimer=Timer(60_000) {refreshForegroundAccount()}
+    private fun refreshForegroundAccount() {
+        if(!closed && !openingMedia && frame?.isActive==true && player==null && !showingCatalogue)account.resume()
+    }
 
     fun show() {
-        frame=JFrame("虎牙 TV · Windows x64 预览版").apply {
+        frame=JFrame("虎牙 TV · Windows x64 · ${ReleaseInfo.versionName}").apply {
             defaultCloseOperation=WindowConstants.DO_NOTHING_ON_CLOSE; contentPane=root; minimumSize=Dimension(900,650); setSize(1360,900); setLocationRelativeTo(null)
             iconImage=DesktopApp::class.java.getResource("/icon.png")?.let { ImageIO.read(it) }
-            addWindowListener(object:WindowAdapter() { override fun windowClosing(e:WindowEvent) { close(); dispose(); kotlin.system.exitProcess(0) } })
+            addWindowListener(object:WindowAdapter() {
+                override fun windowClosing(e:WindowEvent) {close();dispose();kotlin.system.exitProcess(0)}
+                override fun windowActivated(e:WindowEvent) {SwingUtilities.invokeLater {refreshForegroundAccount()}}
+            })
             isVisible=true
         }
         home()
+        account.start()
+        followingTimer.start()
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher { event ->
-            if(event.id==KeyEvent.KEY_PRESSED && event.keyCode==KeyEvent.VK_ESCAPE) {
+            val popupOpen=MenuSelectionManager.defaultManager().selectedPath.isNotEmpty()
+            val otherWindow=KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow!==frame
+            if(closed || popupOpen || otherWindow)false
+            else if(event.id==KeyEvent.KEY_PRESSED && event.keyCode==KeyEvent.VK_ESCAPE) {
                 player?.let { if(it.fullscreen) it.toggleFullscreen() else home(); true } ?: if(showingCatalogue) { home(); true } else false
             } else if(event.id==KeyEvent.KEY_PRESSED && player!=null && event.keyCode in listOf(KeyEvent.VK_F11,KeyEvent.VK_SPACE,KeyEvent.VK_LEFT,KeyEvent.VK_RIGHT,KeyEvent.VK_M)) {
                 player?.key(event.keyCode); true
             } else false
         }
     }
-    private fun clear() { generation++; session.cancelRequests(); player?.close(); player=null; root.removeAll() }
+    private fun clear() {generation++;openingMedia=false;session.cancelRequests();player?.close();player=null;root.removeAll()}
     private fun header(section:String):JPanel {
         val header=Theme.panel(BorderLayout(24,0)).apply { border=EmptyBorder(22,36,22,36) }
         val brand=Theme.row(12)
         val icon=DesktopApp::class.java.getResource("/icon.png")?.let { ImageIcon(ImageIO.read(it).getScaledInstance(40,40,Image.SCALE_SMOOTH)) }
         brand.add(JLabel(icon)); brand.add(Theme.label("HUYA TV",25,Theme.text,true)); brand.add(Theme.label("  /  $section",15,Theme.muted))
         header.add(brand,BorderLayout.WEST)
-        header.add(Theme.label("Windows x64  ·  ${LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))}",13,Theme.muted),BorderLayout.EAST)
+        val actions=Theme.row(12)
+        actions.add(Theme.label("${ReleaseInfo.versionName}  ·  ${LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))}",12,Theme.muted))
+        val accountName=if(account.signedIn)account.nickname else "扫码登录"
+        actions.add(Theme.button(accountName.take(12)+(if(accountName.length>12)"…"else"")) {account.showAccount(frame)}.apply {toolTipText=if(account.signedIn)account.nickname else "用虎牙 APP 扫描二维码登录"})
+        header.add(actions,BorderLayout.EAST)
         return header
     }
-    fun home() {
+    fun home()=showHome(true)
+    private fun showHome(refreshAccount:Boolean) {
         val previous=input.text; clear(); showingCatalogue=false; root.add(header("我的收藏"),BorderLayout.NORTH)
         val body=Theme.panel().apply { layout=BoxLayout(this,BoxLayout.Y_AXIS); border=EmptyBorder(16,40,32,40) }
-        body.add(Theme.label("你的直播客厅",34,Theme.text,true).apply { alignmentX=Component.LEFT_ALIGNMENT }); body.add(Theme.space(10))
-        body.add(Theme.label("直播、轮播与历史回放，收藏你想看的每一刻。",16,Theme.muted).apply { alignmentX=Component.LEFT_ALIGNMENT }); body.add(Theme.space(28))
+        body.add(Theme.label("你的直播客厅",28,Theme.text,true).apply { alignmentX=Component.LEFT_ALIGNMENT }); body.add(Theme.space(8))
+        body.add(Theme.label("直播、轮播与历史回放，收藏你想看的每一刻。",14,Theme.muted).apply { alignmentX=Component.LEFT_ALIGNMENT }); body.add(Theme.space(18))
         input=Theme.textField(previous.ifBlank { lastRoom }); input.addActionListener { openRoom(input.text) }
-        val entry=Theme.row(12); entry.add(input); entry.add(Theme.button("进入房间  →",true) { openRoom(input.text) }); entry.add(Theme.button("查看回放") { validate { catalogue(Inputs.room(input.text),1) } }); entry.add(Theme.button("＋ 收藏") { addFavorite() }); entry.maximumSize=Dimension(Int.MAX_VALUE,50)
-        body.add(entry); body.add(Theme.space(12))
-        status=Theme.label("输入房间号或虎牙链接 · Enter 进入 · 右键卡片管理收藏",13,Theme.muted).apply { alignmentX=Component.LEFT_ALIGNMENT }
-        body.add(status); body.add(Theme.space(32))
+        val entry=Theme.row(10).apply {name="roomEntry"}; entry.add(input); entry.add(Theme.button("进入房间",true) { openRoom(input.text) }); entry.add(Theme.button("查看回放") { validate { catalogue(Inputs.room(input.text),1) } }); entry.add(Theme.button(if(account.signedIn)"收藏并同步"else"收藏") { addFavorite() }); entry.maximumSize=Dimension(Int.MAX_VALUE,50)
+        entry.isVisible=entryExpanded
         val title=Theme.panel(BorderLayout()).apply { alignmentX=Component.LEFT_ALIGNMENT; maximumSize=Dimension(Int.MAX_VALUE,42) }
         title.add(Theme.label("收藏的房间",21,Theme.text,true),BorderLayout.WEST)
-        val direct=Theme.button("打开视频链接") { videoDialog() }; title.add(direct,BorderLayout.EAST); body.add(title); body.add(Theme.space(18))
+        val actions=Theme.row(10)
+        actions.add(Theme.button("添加房间") {entryExpanded=!entryExpanded;entry.isVisible=entryExpanded;if(entryExpanded)input.requestFocusInWindow();refresh()})
+        actions.add(Theme.button("同步收藏") {account.synchronize()}.apply {isEnabled=!account.busy})
+        actions.add(Theme.button("打开视频链接") {videoDialog()});title.add(actions,BorderLayout.EAST)
+        body.add(title);body.add(Theme.space(10));body.add(entry)
+        status=Theme.label(account.status,13,if(account.busy)Theme.accent else Theme.muted).apply {alignmentX=Component.LEFT_ALIGNMENT}
+        body.add(Theme.space(10));body.add(status);body.add(Theme.space(14))
         val grid=ResponsiveGrid(); val token=generation
-        store.rooms().forEach { room ->
+        val rooms=account.visibleRooms();val pages=((rooms.size+17)/18).coerceAtLeast(1);homePage=homePage.coerceIn(0,pages-1)
+        rooms.drop(homePage*18).take(18).forEach { room ->
             val card=roomCard(room); grid.add(card)
             if(!rendering) executor.submit { runCatching { metadata(room.id) }.onSuccess { updated ->
                 SwingUtilities.invokeLater {
@@ -104,22 +133,41 @@ class DesktopApp(private val store:FavoritesStore,private val rendering:Boolean=
                 }
             }.onFailure { SwingUtilities.invokeLater { if(generation==token) { card.badge="资料暂不可用"; card.repaint() } } } }
         }
-        if(grid.componentCount==0) body.add(Theme.label("还没有收藏。输入房间号，点击「＋ 收藏」即可添加。",16,Theme.muted)) else body.add(grid)
-        body.add(Theme.space(30)); body.add(Theme.label("F11 全屏 · 空格 播放/暂停 · ← → 回放快退/快进 · Esc 返回",13,Theme.muted).apply { alignmentX=Component.LEFT_ALIGNMENT })
+        if(grid.componentCount==0) body.add(Theme.label("还没有收藏，添加一个喜欢的房间，或扫码同步虎牙关注。",15,Theme.muted)) else body.add(grid)
+        if(pages>1) {
+            body.add(Theme.space(14));body.add(Theme.row().apply {
+                add(Theme.button("上一页") {homePage--;showHome(false)}.apply {isEnabled=homePage>0})
+                add(Theme.label("${homePage+1} / $pages",14,Theme.muted))
+                add(Theme.button("下一页") {homePage++;showHome(false)}.apply {isEnabled=homePage+1<pages})
+            })
+        }
+        body.add(Theme.space(22)); body.add(Theme.label("方向键选择 · Enter 播放 · 右键管理收藏 · F11 全屏 · 空格暂停 · Esc 返回",12,Theme.muted).apply { alignmentX=Component.LEFT_ALIGNMENT })
         root.add(scroll(body),BorderLayout.CENTER); refresh()
+        if(!rendering && refreshAccount)account.resume()
     }
     private fun roomCard(room:RoomBookmark):MediaCard {
         val card=MediaCard(room.name.ifBlank { "房间 ${room.id}" },room.title.ifBlank { "房间 ${room.id} · 点击进入" },kindLabel(room.kind),images[room.cover])
         card.accessibleContext.accessibleName="${room.name.ifBlank { room.id }}，进入房间"
         card.addActionListener { input.text=room.id; openRoom(room.id) }
         card.componentPopupMenu=JPopupMenu().apply {
+            add(JMenuItem("进入直播间").apply {addActionListener {openRoom(room.id)}})
             add(JMenuItem("查看历史回放").apply { addActionListener { catalogue(room.id,1) } })
-            add(JMenuItem("移除收藏").apply { addActionListener { runCatching { store.remove(room.id) }.onSuccess { home() }.onFailure { error(it) } } })
+            add(JMenuItem("从本机删除").apply {addActionListener {validate {account.deleteLocal(room)}}})
+            if(account.signedIn) {
+                if(account.followState(room.id))add(JMenuItem("取消虎牙关注并删除").apply {addActionListener {
+                    if(JOptionPane.showConfirmDialog(frame,"将取消虎牙账号对该主播的关注，并从本机移除。网络失败时保留待同步操作。","取消关注 ${room.name.ifBlank {room.id}}？",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION)validate {account.unfollow(room)}
+                }})
+                add(JMenuItem("收藏并同步虎牙").apply {addActionListener {validate {account.add(room)}}})
+                add(JMenuItem("仅保存在本机").apply {addActionListener {validate {account.add(room,true)}}})
+            }
         }
+        card.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_CONTEXT_MENU,0),"manage")
+        card.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_F10,InputEvent.SHIFT_DOWN_MASK),"manage")
+        card.actionMap.put("manage",object:AbstractAction(){override fun actionPerformed(event:ActionEvent){card.componentPopupMenu.show(card,12,card.height/2)}})
         return card
     }
     private fun addFavorite()=validate {
-        val id=Inputs.room(input.text); store.upsert(store.rooms().find { it.id==id } ?: RoomBookmark(id)); lastRoom=id; input.text=id; home()
+        val id=Inputs.room(input.text);lastRoom=id;input.text=id;account.add(store.rooms().find {it.id==id} ?:RoomBookmark(id))
     }
     fun openRoom(raw:String)=validate {
         val id=Inputs.room(raw); lastRoom=id; async("正在解析房间 $id…",{ repository.loadRoom(id) }) { play(it) }
@@ -129,8 +177,8 @@ class DesktopApp(private val store:FavoritesStore,private val rendering:Boolean=
         clear(); val f=frame ?: return
         try {
             val native=NativePlayer(f,room,repository,executor,{ home() },{
-                runCatching { store.upsert(RoomBookmark(room.id,room.nickname,room.title,kind=room.kind.name)) }.onSuccess { player?.message("已收藏 ${room.nickname.ifBlank { room.id }}") }.onFailure { error(it) }
-            },{ catalogue(room.id,1) })
+                runCatching {account.add(RoomBookmark(room.id,room.nickname,room.title,kind=room.kind.name))}.onSuccess { player?.message(if(account.signedIn)"已收藏，正在同步虎牙关注"else"已保存在本机") }.onFailure {player?.message(it.message ?:"收藏失败")}
+            },{ catalogue(room.id,1) },stateDir)
             player=native; root.add(native,BorderLayout.CENTER); refresh(); native.start()
         } catch(e:Throwable) { home(); status.text="播放器启动失败：${e.message}"; status.foreground=Theme.error }
     }
@@ -154,15 +202,13 @@ class DesktopApp(private val store:FavoritesStore,private val rendering:Boolean=
         } },onFailure={ error -> SwingUtilities.invokeLater { if(generation==token) { status.text="${error.message} · 点击重试"; status.foreground=Theme.error; grid.add(Theme.button("重新加载") { catalogue(roomId,page) }); refresh() } } }) }
     }
     private fun <T> async(message:String,work:()->T,done:(T)->Unit) {
-        val token=++generation; session.cancelRequests(); status.text=message; status.foreground=Theme.accent
-        executor.submit { runCatching(work).fold(onSuccess={ value -> SwingUtilities.invokeLater { if(generation==token) done(value) } },onFailure={ e -> SwingUtilities.invokeLater { if(generation==token) error(e) } }) }
+        val token=++generation;openingMedia=true;session.cancelRequests();status.text=message;status.foreground=Theme.accent
+        executor.submit {runCatching(work).fold(onSuccess={value->SwingUtilities.invokeLater {if(!closed && generation==token){openingMedia=false;done(value)}}},onFailure={failure->SwingUtilities.invokeLater {if(!closed && generation==token){openingMedia=false;error(failure)}}})}
     }
     private fun metadata(id:String):RoomBookmark {
         val raw=metadataSession.get("https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid=$id")
-        val room=HuyaParser.parseProfile(id,raw); val data=HuyaParser.profileData(raw)
-        val live=data.getAsJsonObject("liveData"); val profile=data.getAsJsonObject("profileInfo")
-        val cover=listOf(HuyaParser.text(live,"screenshot"),HuyaParser.text(live,"introductionCover"),HuyaParser.text(profile,"avatar180")).firstOrNull { it.isNotBlank() }.orEmpty().let { if(it.startsWith("//")) "https:$it" else it }
-        return RoomBookmark(id,room.nickname,room.title,cover,room.kind.name)
+        val room=RoomPresentation.parse(id,raw)
+        return RoomBookmark(id,room.name,room.title,room.cover,when(room.state){"直播中"->"LIVE";"轮播中"->"LOOP";else->"OFF"})
     }
     private fun fetchImage(url:String):BufferedImage? {
         if(url.isBlank()) return null
@@ -179,10 +225,10 @@ class DesktopApp(private val store:FavoritesStore,private val rendering:Boolean=
         listOf("29385237","485503","660000").forEach { id -> if(store.rooms().none { it.id==id }) store.upsert(RoomBookmark(id)) }
         store.rooms().forEach { old -> runCatching { metadata(old.id) }.onSuccess { store.upsert(it); fetchImage(it.cover) } }
     }
-    private fun kindLabel(kind:String)=when(kind) { "LIVE" -> "● 直播中"; "LOOP" -> "轮播"; "VOD" -> "历史回放"; else -> "房间" }
+    private fun kindLabel(kind:String)=when(kind) { "LIVE" -> "● 直播中"; "LOOP" -> "轮播"; "VOD" -> "历史回放";"OFF"->"未开播"; else -> "房间" }
     private fun scroll(body:JPanel)=JScrollPane(body).apply { border=null; viewport.background=Theme.bg; horizontalScrollBarPolicy=ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER; verticalScrollBar.unitIncrement=24 }
     private fun refresh() { root.revalidate(); root.repaint() }
     private fun error(e:Throwable) { status.text=e.message ?: "加载失败，请重试"; status.foreground=Theme.error }
     private fun validate(action:()->Unit) { runCatching(action).onFailure(::error) }
-    fun close() { generation++; player?.close(); session.close(); metadataSession.close(); executor.shutdownNow() }
+    fun close() {closed=true;followingTimer.stop();generation++;player?.close();account.close();session.close();metadataSession.close();executor.shutdownNow()}
 }

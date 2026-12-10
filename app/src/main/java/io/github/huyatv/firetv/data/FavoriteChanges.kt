@@ -23,28 +23,41 @@ class FavoriteChanges(context:Context) {
         rows.forEach {array.put(JSONObject().put("owner",it.owner).put("id",it.room.id).put("name",it.room.name.take(80)).put("following",it.following).put("revision",it.revision))}
         prefs.edit().putString("pending",array.toString()).apply()
     }
-    @Synchronized fun pending(owner:String)=all().filter {it.owner==owner}
+    private fun latest(owner:String,rows:List<FavoriteChange>):List<FavoriteChange> {
+        val current=rows.filter {it.owner==owner}.groupBy {canonical(owner,it.room.id)}
+            .values.map {group->group.maxBy {it.revision}}.toSet()
+        return rows.filter {it.owner!=owner || it in current}
+    }
+    @Synchronized fun pending(owner:String)=latest(owner,all()).filter {it.owner==owner}
     @Synchronized fun enqueue(owner:String,room:SavedRoom,following:Boolean):FavoriteChange {
         require(scope(owner)!="local") {"请先登录，再同步虎牙收藏"}
-        val valid=room.copy(id=Inputs.room(room.id));val existing=all()
-        existing.firstOrNull {it.owner==owner && it.room.id==valid.id && it.following==following}?.let {return it}
-        check(existing.size<2000 || existing.any {it.owner==owner && it.room.id==valid.id}) {"待同步收藏较多，请先完成同步"}
+        val valid=room.copy(id=Inputs.room(room.id));val existing=latest(owner,all())
+        val id=canonical(owner,valid.id)
+        check(existing.size<2000 || existing.any {it.owner==owner && canonical(owner,it.room.id)==id}) {"待同步收藏较多，请先完成同步"}
+        // Repeated explicit intent is newer too: an unresolved alias may hold an intervening opposite.
         val revision=prefs.getLong("revision",0)+1
         val action=FavoriteChange(owner,valid,following,revision)
         prefs.edit().putLong("revision",revision).apply()
-        save(existing.filterNot {it.owner==owner && it.room.id==valid.id}+action)
+        save(existing.filterNot {it.owner==owner && canonical(owner,it.room.id)==id}+action)
         return action
     }
     @Synchronized fun isCurrent(action:FavoriteChange)=pending(action.owner).any {it.room.id==action.room.id && it.revision==action.revision}
     @Synchronized fun acknowledge(action:FavoriteChange):Boolean {
         if(!isCurrent(action))return false
-        save(all().filterNot {it.owner==action.owner && it.room.id==action.room.id && it.revision==action.revision})
+        save(latest(action.owner,all()).filterNot {it.owner==action.owner && it.revision==action.revision})
         return true
     }
-    @Synchronized fun canonical(owner:String,id:String)=prefs.getString("canonical_${scope(owner)}_${Inputs.room(id)}",id) ?: id
+    @Synchronized fun canonical(owner:String,id:String):String {
+        val account=scope(owner);val source=Inputs.room(id);var current=source;val seen=mutableSetOf<String>()
+        while(seen.add(current)) {current=prefs.getString("canonical_${account}_$current",null) ?: return current}
+        return source
+    }
     @Synchronized fun rememberCanonical(owner:String,id:String,target:String) {
-        val source=Inputs.room(id);val destination=Inputs.room(target)
+        val source=Inputs.room(id);val destination=canonical(owner,Inputs.room(target))
         if(source!=destination)prefs.edit().putString("canonical_${scope(owner)}_$source",destination).apply()
+        // Alias resolution can join previously separate queues; never replay an older opposite intent.
+        val stored=all();val current=latest(owner,stored)
+        if(current!=stored)save(current)
     }
     @Synchronized fun cancelAddition(owner:String,id:String) {save(all().filterNot {it.owner==owner && canonical(owner,it.room.id)==canonical(owner,id) && it.following})}
     private fun values(kind:String,owner:String)=prefs.getStringSet("${kind}_${scope(owner)}",emptySet()).orEmpty().toSet()
@@ -64,7 +77,7 @@ class FavoriteChanges(context:Context) {
     @Synchronized fun enqueueLocal(owner:String,rooms:List<SavedRoom>) {
         val excluded=(hidden(owner)+linked(owner)).map {canonical(owner,it)}.toSet()
         rooms.filterNot {canonical(owner,it.id) in excluded || isPrivate(owner,it.id)}.forEach {room->
-            if(pending(owner).none {it.room.id==room.id && !it.following})enqueue(owner,room,true)
+            if(pending(owner).none {canonical(owner,it.room.id)==canonical(owner,room.id) && !it.following})enqueue(owner,room,true)
         }
     }
     @Synchronized fun visible(owner:String,rooms:List<SavedRoom>):List<SavedRoom> {

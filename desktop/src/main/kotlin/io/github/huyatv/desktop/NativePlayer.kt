@@ -8,6 +8,7 @@ import java.awt.*
 import java.awt.event.*
 import java.nio.file.*
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.Future
 import javax.swing.*
 import javax.swing.border.EmptyBorder
 import uk.co.caprica.vlcj.binding.support.runtime.RuntimeUtil
@@ -22,167 +23,434 @@ object VlcNative {
         val path=paths.firstOrNull { Files.isRegularFile(it.resolve("libvlc.dll")) }?.toAbsolutePath()
             ?: error("未找到 VLC x64。请保持便携包中的 vlc 文件夹完整，或设置 HUYATV_VLC_PATH。")
         NativeLibrary.addSearchPath(RuntimeUtil.getLibVlcLibraryName(),path.toString())
-        NativeLibrary.addSearchPath("libvlccore",path.toString())
-        System.setProperty("jna.library.path",path.toString())
+        NativeLibrary.addSearchPath("libvlccore",path.toString());System.setProperty("jna.library.path",path.toString())
         return path
     }
 }
 
-class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private val repository:HuyaRepository,private val executor:ExecutorService,private val back:()->Unit,private val favorite:()->Unit,private val replays:()->Unit):JPanel(BorderLayout()) {
+class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private val repository:HuyaRepository,
+    private val executor:ExecutorService,private val back:()->Unit,private val favorite:()->Unit,private val replays:()->Unit,
+    stateDir:Path=System.getProperty("huyatv.stateDir")?.let {Paths.get(it)} ?: Paths.get(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"),"HuyaTV")):JPanel(BorderLayout()) {
     private val component:EmbeddedMediaPlayerComponent
     private val top=Theme.panel(BorderLayout(20,0),Theme.surface)
     private val controls=Theme.panel(BorderLayout(0,8),Theme.surface)
     private val message=Theme.label("正在打开播放源…",13,Theme.muted)
     private val timing=Theme.label("00:00",13,Theme.muted)
-    private val pause=Theme.button("暂停") { togglePause() }
-    private val quality=Theme.button("自动清晰度") { qualityMenu() }
-    private val line=Theme.button("线路") { lineMenu() }
-    private val fullscreenButton=Theme.button("全屏 F11") { toggleFullscreen() }
+    private val pause=Theme.button("暂停") {togglePause()}
+    private val quality=Theme.button("自动清晰度") {qualityMenu()}
+    private val line=Theme.button("线路") {lineMenu()}
+    private val danmakuButton=Theme.button("弹幕：关") {danmakuMenu()}
+    private val fullscreenButton=Theme.button("全屏 F11") {toggleFullscreen()}
     private val seek=JSlider(0,1000,0)
     private val coordinator=PlaybackCoordinator()
+    private val history=DesktopPlaybackHistory(stateDir.resolve("history.json"))
+    private val diagnostics=DesktopPlaybackDiagnostics()
+    private val throughput=DesktopThroughput()
+    private val progress=DesktopPlaybackProgress()
+    private val probes=DesktopAdaptiveProbes()
     private var current=AdaptivePolicy.chooseInitial(room.streams,0)
-    private var automatic=true; private var failed=mutableSetOf<String>(); private var recovering=false; private var terminalError=false
-    private var pendingPosition=room.initialPositionMs; private var opened=0L; private var lastInteraction=System.currentTimeMillis()
+    private var automatic=true
+    private val failed=mutableSetOf<String>()
+    private var recovering=false
+    private var refreshing=false
+    private var terminalError=false
+    private var ended=false
+    private var pendingPosition=0L
+    private val seekAcknowledgement=DesktopSeekAcknowledgement()
+    private var opened=0L
+    private var readySince=0L
+    private var lastSaved=0L
+    private var lastAuthRefresh=0L
+    private var lastStats=0L
     private var lastControlDebug=0L
-    private val seekBinding=SeekBinding(seek) { value,adjusting ->
+    private var lastInteraction=now()
+    @Volatile private var generation=0L
+    private var future:Future<*>?=null
+    private var recoveryTimer:Timer?=null
+    private var dialogDepth=0
+    private var cache=0f
+    private var displayedFrames=0
+    private var playedAudioBuffers=0
+    private var statsText="VLC 输入吞吐：等待采样（不是可用网络带宽）；缓冲时长：VLC 未提供"
+    private var showStats=false
+    private var lastPointer:Point?=null
+    private val seekBinding=SeekBinding(seek) {value,adjusting->
         interact()
         if(!adjusting && room.kind!=ContentKind.LIVE) {
-            val length=component.mediaPlayer().status().length(); if(length>0) { coordinator.intentionalSeek(now()); component.mediaPlayer().controls().setTime(length*value/1000) }
+            val length=component.mediaPlayer().status().length()
+            if(length>0)seekTo(length*value/1000)
         }
     }
+    val bullets:DesktopDanmakuOverlay
+    val danmaku:DesktopDanmakuController
     @Volatile private var closed=false
-    var fullscreen=false; private set
-    private val timer=Timer(350) { tick() }
+    var fullscreen=false;private set
+    private val timer=Timer(350) {tick()}
+    private val wakeKeys=KeyEventDispatcher {event->
+        if(event.id==KeyEvent.KEY_PRESSED && event.component?.let {SwingUtilities.isDescendingFrom(it,this)}==true)interact()
+        false
+    }
+    private val windowListener=object:WindowAdapter() {
+        override fun windowIconified(e:WindowEvent) {danmaku.pause()}
+        override fun windowDeiconified(e:WindowEvent) {resumeDanmakuIfForeground();interact()}
+    }
+    private val inputListener=AWTEventListener {event->
+        if(!closed && event is MouseEvent && SwingUtilities.isDescendingFrom(event.component,this)) {
+            if(event.id==MouseEvent.MOUSE_PRESSED)interact()
+            else if(event.id==MouseEvent.MOUSE_MOVED || event.id==MouseEvent.MOUSE_DRAGGED) {
+                val point=runCatching {event.locationOnScreen}.getOrNull()
+                if(point!=lastPointer) {lastPointer=point;interact()}
+            }
+        }
+    }
     init {
-        VlcNative.configure()
-        background=Color.BLACK
+        VlcNative.configure();background=Color.BLACK
         component=EmbeddedMediaPlayerComponent("--no-video-title-show","--no-snapshot-preview","--quiet","--avcodec-hw=any")
         component.videoSurfaceComponent().background=Color.BLACK
-        component.mediaPlayer().input().enableMouseInputHandling(false); component.mediaPlayer().input().enableKeyInputHandling(false)
+        component.mediaPlayer().input().enableMouseInputHandling(false);component.mediaPlayer().input().enableKeyInputHandling(false)
         top.border=EmptyBorder(14,22,14,22)
-        top.add(Theme.button("← 返回") { back() },BorderLayout.WEST)
-        top.add(Theme.panel(GridLayout(2,1,0,4),Theme.surface).apply { add(Theme.label(room.title.take(90),19,Theme.text,true)); add(Theme.label("${room.nickname}  ·  ${when(room.kind) { ContentKind.LIVE -> "直播"; ContentKind.LOOP -> "轮播"; ContentKind.VOD -> "历史回放" }}",13,Theme.muted)) },BorderLayout.CENTER)
-        val actions=Theme.row(); actions.background=Theme.surface
-        if(room.kind!=ContentKind.VOD) { actions.add(Theme.button("＋ 收藏",false,favorite)); actions.add(Theme.button("历史回放",false,replays)) }
-        top.add(actions,BorderLayout.EAST); add(top,BorderLayout.NORTH); add(component,BorderLayout.CENTER)
-        controls.border=EmptyBorder(10,22,16,22)
-        seek.background=Theme.surface; seek.foreground=Theme.accent; seek.isOpaque=false; seek.toolTipText="拖动定位回放"; seek.isVisible=room.kind!=ContentKind.LIVE
+        top.add(Theme.button("← 返回") {back()},BorderLayout.WEST)
+        top.add(Theme.panel(GridLayout(2,1,0,4),Theme.surface).apply {
+            add(Theme.label(room.title.take(90),19,Theme.text,true))
+            add(Theme.label("${room.nickname}  ·  ${when(room.kind) {ContentKind.LIVE->"直播";ContentKind.LOOP->"轮播";ContentKind.VOD->"历史回放"}}",13,Theme.muted))
+        },BorderLayout.CENTER)
+        val actions=Theme.row();actions.background=Theme.surface
+        if(room.kind!=ContentKind.VOD) {actions.add(Theme.button("＋ 收藏",false,favorite));actions.add(Theme.button("历史回放",false,replays))}
+        top.add(actions,BorderLayout.EAST);add(top,BorderLayout.NORTH);add(component,BorderLayout.CENTER)
+        controls.border=EmptyBorder(10,18,14,18)
+        seek.background=Theme.surface;seek.foreground=Theme.accent;seek.isOpaque=false;seek.toolTipText="拖动定位回放";seek.isVisible=room.kind!=ContentKind.LIVE
         controls.add(seek,BorderLayout.NORTH)
-        val buttons=Theme.row(10); buttons.background=Theme.surface
-        buttons.add(pause); buttons.add(quality); buttons.add(line)
-        buttons.add(Theme.button("重新连接") { failed.clear(); coordinator.resetRecovery(); refreshSource(false) })
-        buttons.add(Theme.button("静音 M") { component.mediaPlayer().audio().mute(); interact() })
-        val volume=JSlider(0,100,80).apply { preferredSize=Dimension(95,35); background=Theme.surface; foreground=Theme.accent; toolTipText="音量"; addChangeListener { component.mediaPlayer().audio().setVolume(value); interact() } }
-        buttons.add(volume); buttons.add(fullscreenButton)
-        controls.add(buttons,BorderLayout.CENTER)
-        controls.add(Theme.panel(BorderLayout(),Theme.surface).apply { add(message,BorderLayout.CENTER); add(timing,BorderLayout.EAST) },BorderLayout.SOUTH)
+        val buttons=Theme.row(7);buttons.background=Theme.surface
+        buttons.add(pause);buttons.add(quality);buttons.add(line);buttons.add(danmakuButton)
+        buttons.add(Theme.button("重新连接") {retry()})
+        val tools=Theme.row(7);tools.background=Theme.surface
+        tools.add(Theme.button("静音 M") {component.mediaPlayer().audio().mute();interact()})
+        tools.add(JSlider(0,100,80).apply {
+            preferredSize=Dimension(80,35);background=Theme.surface;foreground=Theme.accent;toolTipText="音量"
+            addChangeListener {component.mediaPlayer().audio().setVolume(value);interact()}
+        })
+        tools.add(Theme.button("诊断") {showStats=!showStats;showDiagnostics()})
+        tools.add(Theme.button("错误信息") {showRecent()});buttons.add(fullscreenButton)
+        controls.add(Theme.panel(GridLayout(2,1,0,7),Theme.surface).apply {add(buttons);add(tools)},BorderLayout.CENTER)
+        controls.add(Theme.panel(BorderLayout(),Theme.surface).apply {add(message,BorderLayout.CENTER);add(timing,BorderLayout.EAST)},BorderLayout.SOUTH)
         add(controls,BorderLayout.SOUTH)
-        VideoPointerBinding(component.videoSurfaceComponent()) { interact() }
-        component.videoSurfaceComponent().addMouseListener(object:MouseAdapter() { override fun mouseClicked(e:MouseEvent) { interact(); if(e.clickCount==2) toggleFullscreen() } })
-        component.videoSurfaceComponent().addKeyListener(object:KeyAdapter() { override fun keyPressed(e:KeyEvent) { if(e.keyCode==KeyEvent.VK_M) component.mediaPlayer().audio().mute() } })
+        bullets=DesktopDanmakuOverlay(frame,component.mediaPlayer())
+        danmaku=DesktopDanmakuController(stateDir,bullets,dispatch={action->onUi(action)},changed=::updateDanmakuButton)
+        VideoPointerBinding(component.videoSurfaceComponent()) {interact()}
+        component.videoSurfaceComponent().addMouseListener(object:MouseAdapter() {
+            override fun mouseClicked(e:MouseEvent) {interact();if(e.clickCount==2)toggleFullscreen()}
+        })
+        Toolkit.getDefaultToolkit().addAWTEventListener(inputListener,AWTEvent.MOUSE_EVENT_MASK or AWTEvent.MOUSE_MOTION_EVENT_MASK)
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(wakeKeys)
+        frame.addWindowListener(windowListener)
         component.mediaPlayer().events().addMediaPlayerEventListener(object:MediaPlayerEventAdapter() {
             override fun playing(mediaPlayer:MediaPlayer)=onUi {
-                recovering=false; coordinator.phaseChanged(PlaybackPhase.READY,now())
-                if(pendingPosition>0 && room.kind!=ContentKind.LIVE) { mediaPlayer.controls().setTime(pendingPosition); pendingPosition=0 }
-                if(!coordinator.playWhenReady) mediaPlayer.controls().setPause(true)
-                pause.text=if(coordinator.playWhenReady) "暂停" else "播放"
-                message("正在播放 · ${if(automatic) "自动" else "手动"} · ${current.label} · ${current.cdn}")
+                if(recovering)return@onUi
+                coordinator.phaseChanged(PlaybackPhase.READY,now());cache=100f
+                if(readySince==0L)readySince=now()
+                probes.ready()
+                applyPendingPosition()
+                if(!coordinator.playWhenReady)mediaPlayer.controls().setPause(true)
+                danmaku.setPlaying(coordinator.playWhenReady)
+                pause.text=if(coordinator.playWhenReady)"暂停" else "播放"
+                message("正在播放 · ${if(automatic)"自动" else "手动"} · ${QualityOptions.display(current)} · ${current.cdn}/${current.protocol.uppercase()}")
             }
             override fun buffering(mediaPlayer:MediaPlayer,newCache:Float)=onUi {
-                if(newCache<100f) { coordinator.phaseChanged(PlaybackPhase.BUFFERING,now()); message("正在缓冲 ${newCache.toInt()}% · ${current.label}") }
-                else coordinator.phaseChanged(PlaybackPhase.READY,now())
+                cache=newCache
+                // VLC reports HLS segment buffering while media time still advances.
+                // tick() confirms a stall from playback progress before recovery or adaptation.
+                if(newCache<100f && !mediaPlayer.status().isPlaying)message("正在缓冲 ${newCache.toInt()}% · ${current.label}")
             }
-            override fun paused(mediaPlayer:MediaPlayer)=onUi { pause.text="播放"; message("已暂停"); interact() }
-            override fun error(mediaPlayer:MediaPlayer)=onUi { recover("播放源连接失败") }
+            override fun paused(mediaPlayer:MediaPlayer)=onUi {applyPendingPosition();readySince=0;pause.text="播放";danmaku.setPlaying(false);message("已暂停");interact()}
+            override fun error(mediaPlayer:MediaPlayer)=onUi {recover("播放源连接失败")}
             override fun finished(mediaPlayer:MediaPlayer)=onUi {
-                if(coordinator.afterEnd(room.kind)==EndAction.FINISHED) { message("回放已结束"); coordinator.playIntentChanged(false,now()); pause.text="重新播放"; interact() }
-                else refreshSource(true)
+                danmaku.setPlaying(false)
+                if(coordinator.afterEnd(room.kind)==EndAction.FINISHED) {
+                    ended=true;savePosition(0,0);coordinator.phaseChanged(PlaybackPhase.ENDED,now());coordinator.playIntentChanged(false,now())
+                    terminalError=true;message("回放已结束 · 点击播放重新开始");pause.text="重新播放";interact()
+                } else recover("直播或轮播流已结束",forceRefresh=true,contentChanged=true)
             }
         })
         component.mediaPlayer().audio().setVolume(80)
     }
-    fun start() { open(current,room.initialPositionMs); timer.start() }
-    fun message(text:String) { message.text=text; message.foreground=Theme.muted }
-    private fun now()=System.currentTimeMillis()
-    private fun onUi(action:()->Unit) { SwingUtilities.invokeLater { if(!closed) action() } }
+    fun start() {
+        resumeDanmakuIfForeground()
+        val initial=if(room.kind==ContentKind.VOD)history.position(videoKey()).takeIf {it>0} ?: room.initialPositionMs else room.initialPositionMs
+        open(current,initial);timer.start()
+    }
+    fun message(text:String) {message.text=text;message.foreground=Theme.muted}
+    private fun updateDanmakuButton() {
+        danmakuButton.text=if(danmaku.enabled)"弹幕：开" else "弹幕：关"
+        danmakuButton.toolTipText=danmaku.status
+    }
+    private fun now()=System.nanoTime()/1_000_000
+    private fun onUi(action:()->Unit) {
+        val token=generation
+        SwingUtilities.invokeLater {if(!closed && token==generation)action()}
+    }
+    private fun chatRoom()=room.id.takeIf {room.kind!=ContentKind.VOD}
+    private fun resumeDanmakuIfForeground() {
+        if(frame.extendedState and Frame.ICONIFIED==0)danmaku.resume(chatRoom())else danmaku.pause()
+    }
+    private fun videoKey()=room.videoId.ifBlank {room.id}
     private fun interact() {
+        if(closed)return
         lastInteraction=now()
-        if(!controls.isVisible || !top.isVisible) { controls.isVisible=true; top.isVisible=true; revalidate(); repaint() }
+        if(!controls.isVisible || !top.isVisible) {controls.isVisible=true;top.isVisible=true;revalidate();repaint()}
         component.videoSurfaceComponent().cursor=Cursor.getDefaultCursor()
     }
+    private fun cancelPending() {
+        generation++;future?.cancel(true);future=null;recoveryTimer?.stop();recoveryTimer=null;recovering=false;refreshing=false
+    }
+    private fun switchSource(stream:StreamVariant) {
+        val previous=position();cancelPending();probes.reset();failed.clear();coordinator.resetRecovery();open(stream,previous)
+    }
     private fun open(stream:StreamVariant,position:Long) {
-        current=stream; terminalError=false; pendingPosition=if(room.kind==ContentKind.LIVE) 0 else position; opened=now(); coordinator.sourceOpened(opened)
-        quality.text=if(automatic) "自动 · ${stream.label.substringBefore(" ·")}" else stream.label.substringBefore(" ·")
-        line.text="线路 ${stream.cdn.ifBlank { "默认" }}"; message("正在连接 ${stream.cdn} · ${stream.label}…"); interact()
-        val opts=listOf(":http-user-agent=${HuyaHttp.USER_AGENT}",":http-referrer=https://www.huya.com/",":network-caching=2500",":live-caching=2500",":http-reconnect")
-        component.mediaPlayer().media().play(stream.url,*opts.toTypedArray())
+        if(closed)return
+        generation++
+        current=stream;terminalError=false;ended=false;cache=0f;readySince=0L;displayedFrames=0;playedAudioBuffers=0
+        pendingPosition=if(room.kind==ContentKind.LIVE)0 else position.coerceAtLeast(0)
+        opened=now()
+        if(pendingPosition>0)seekAcknowledgement.request(pendingPosition,opened)else seekAcknowledgement.clear()
+        coordinator.sourceOpened(opened);throughput.reset();progress.reset(opened,pendingPosition);probes.opening();danmaku.setPlaying(false)
+        quality.text=if(automatic)"自动 · ${QualityOptions.display(stream)}" else QualityOptions.display(stream)
+        line.text="${stream.cdn.ifBlank {"默认线路"}} / ${stream.protocol.uppercase()}"
+        message("正在连接 ${stream.cdn} · ${stream.label}…");interact()
+        diagnostics.record("source ${room.kind} ${stream.cdn}/${stream.protocol}/${stream.label}; position=$pendingPosition play=${coordinator.playWhenReady}")
+        val opts=mutableListOf(":http-user-agent=${HuyaHttp.USER_AGENT}",":http-referrer=https://www.huya.com/",":network-caching=2500",":live-caching=2500",":http-reconnect")
+        if(pendingPosition>0)opts+=":start-time=${pendingPosition/1000.0}"
+        if(!coordinator.playWhenReady)opts+=":start-paused"
+        if(!component.mediaPlayer().media().play(stream.url,*opts.toTypedArray()))showError("播放源无法打开，请点击重新连接")
+    }
+    private fun applyPendingPosition() {
+        if(seekAcknowledgement.target==null || room.kind==ContentKind.LIVE)return
+        val native=component.mediaPlayer();val status=native.status();val at=now()
+        val ready=status.state().name in setOf("PLAYING","PAUSED")
+        val actual=status.time().coerceAtLeast(0)
+        val target=seekAcknowledgement.poll(at,actual,status.isSeekable,ready,coordinator.playWhenReady)
+        if(target!=null) {
+            native.controls().setTime(target);progress.reset(at,target);coordinator.intentionalSeek(at)
+            if(!coordinator.playWhenReady)native.controls().setPause(true)
+            diagnostics.record("seek request=$target actual=$actual attempt=${seekAcknowledgement.attempts} seekable=${status.isSeekable}")
+        }
+        pendingPosition=seekAcknowledgement.target ?: 0
+        if(seekAcknowledgement.timedOut)diagnostics.record("seek acknowledgement timed out; native position=$actual")
     }
     private fun togglePause() {
-        val wantsPlay=!coordinator.playWhenReady; coordinator.playIntentChanged(wantsPlay,now())
-        if(wantsPlay && component.mediaPlayer().status().length()>0 && component.mediaPlayer().status().time()>=component.mediaPlayer().status().length()-500) open(current,0)
-        else component.mediaPlayer().controls().setPause(!wantsPlay)
-        pause.text=if(wantsPlay) "暂停" else "播放"; interact()
+        val wantsPlay=!coordinator.playWhenReady;coordinator.playIntentChanged(wantsPlay,now())
+        probes.reset();readySince=0;progress.reset(now(),position())
+        if(wantsPlay && ended) {cancelPending();failed.clear();coordinator.resetRecovery();open(current,0)}
+        else {component.mediaPlayer().controls().setPause(!wantsPlay);danmaku.setPlaying(wantsPlay && !recovering)}
+        if(!wantsPlay)saveCurrentPosition()
+        pause.text=if(wantsPlay)"暂停" else "播放";interact()
     }
-    private fun qualityMenu() {
-        interact(); val menu=JPopupMenu()
-        menu.add(JCheckBoxMenuItem("自动 · 优先流畅",automatic).apply { addActionListener { automatic=true; val chosen=AdaptivePolicy.chooseInitial(room.streams,0); open(chosen,position()) } })
-        room.streams.sortedByDescending { it.bitrate }.distinctBy { it.bitrate }.forEach { option ->
-            menu.add(JCheckBoxMenuItem(option.label,!automatic && option.bitrate==current.bitrate).apply { addActionListener {
-                automatic=false; failed.clear(); val chosen=room.streams.filter { it.bitrate==option.bitrate }.sortedWith(compareBy<StreamVariant> { if(it.cdn==current.cdn) 0 else 1 }.thenBy { if(it.protocol=="hls") 0 else 1 }).first(); open(chosen,position())
-            } })
-        }
-        menu.show(quality,0,-menu.preferredSize.height)
+    private fun popup(button:JButton,build:(JPopupMenu)->Unit) {
+        interact();val menu=JPopupMenu();menu.isLightWeightPopupEnabled=false;build(menu)
+        menu.show(button,0,-menu.preferredSize.height)
     }
-    private fun lineMenu() {
-        interact(); val menu=JPopupMenu()
-        room.streams.filter { it.bitrate==current.bitrate }.map { it.cdn }.distinct().forEach { cdn ->
-            menu.add(JCheckBoxMenuItem(cdn.ifBlank { "默认线路" },cdn==current.cdn).apply { addActionListener { DesktopPlaybackOptions.chooseLine(room.streams,current,cdn)?.let { failed.clear(); open(it,position()) } } })
-        }
-        menu.show(line,0,-menu.preferredSize.height)
-    }
-    private fun position()=component.mediaPlayer().status().time().coerceAtLeast(0)
-    private fun recover(reason:String) {
-        if(recovering || !coordinator.playWhenReady) return
-        failed.add(current.id)
-        if(!coordinator.beginRecovery()) { terminalError=true; message("连接失败次数过多，请点击重新连接"); message.foreground=Theme.error; interact(); return }
-        val target=RecoveryPolicy.next(room.streams,current,failed,automatic,room.kind,position(),coordinator.playWhenReady)
-        if(target!=null) { message("$reason · 正在切换线路"); open(target.stream,target.positionMs) }
-        else if(coordinator.allowAuthRefresh(current.id)) refreshSource(false)
-        else { terminalError=true; message("$reason · 暂无可用线路，请重新连接或切换清晰度"); message.foreground=Theme.error; interact() }
-    }
-    private fun refreshSource(contentChanged:Boolean) {
-        if(recovering) return
-        recovering=true; val previous=position(); message("正在刷新播放地址…")
-        executor.submit {
-            runCatching { if(room.kind==ContentKind.VOD) repository.loadVideo(room.videoId.ifBlank { room.id }) else repository.loadRoom(room.id) }.fold(onSuccess={ updated -> onUi {
-                recovering=false; val chosen=RecoveryPolicy.refreshed(updated.streams,current,automatic,0,contentChanged)
-                if(chosen==null) { terminalError=true; message("当前清晰度暂时不可用，请选择其他清晰度"); interact() } else { room=updated; failed.clear(); open(chosen,if(contentChanged) updated.initialPositionMs else previous) }
-            } },onFailure={ e -> onUi { recovering=false; terminalError=true; message("${e.message} · 点击重新连接重试"); message.foreground=Theme.error; interact() } })
+    private fun qualityMenu():Unit=popup(quality) {menu->
+        menu.add(JCheckBoxMenuItem("自动 · 自适应画质",automatic).apply {addActionListener {automatic=true;switchSource(AdaptivePolicy.chooseInitial(room.streams,throughput.bps))}})
+        QualityOptions.choices(room.streams).forEach {option->
+            menu.add(JCheckBoxMenuItem(QualityOptions.display(option),!automatic && QualityOptions.key(option)==QualityOptions.key(current)).apply {
+                addActionListener {automatic=false;switchSource(QualityOptions.onLine(room.streams,option,current.cdn))}
+            })
         }
     }
+    private fun lineMenu():Unit=popup(line) {menu->
+        DesktopPlaybackOptions.lines(room.streams,current).forEach {source->
+            menu.add(JCheckBoxMenuItem("${source.cdn.ifBlank {"默认线路"}} / ${source.protocol.uppercase()}",source.id==current.id).apply {addActionListener {switchSource(source)}})
+        }
+    }
+    private fun danmakuMenu() {
+        dialog {
+            val enabled=JCheckBox("开启弹幕",danmaku.enabled)
+            val density=JComboBox(DanmakuDensity.entries.map {it.title}.toTypedArray()).apply {selectedIndex=danmaku.density.ordinal}
+            val area=JComboBox(DanmakuArea.entries.map {it.title}.toTypedArray()).apply {selectedIndex=danmaku.area.ordinal}
+            val content=Theme.panel(GridLayout(0,1,0,12),Theme.surface).apply {
+                add(Theme.label(danmaku.status,13));add(enabled);add(Theme.label("密度",13));add(density);add(Theme.label("位置",13));add(area)
+            }
+            if(JOptionPane.showConfirmDialog(frame,content,"弹幕设置",JOptionPane.OK_CANCEL_OPTION,JOptionPane.PLAIN_MESSAGE)==JOptionPane.OK_OPTION) {
+                danmaku.configure(DanmakuDensity.entries[density.selectedIndex],DanmakuArea.entries[area.selectedIndex]);danmaku.setEnabled(enabled.isSelected)
+                if(enabled.isSelected && !danmaku.enabled)JOptionPane.showMessageDialog(frame,danmaku.status,"弹幕",JOptionPane.INFORMATION_MESSAGE)
+            }
+        }
+    }
+    private fun dialog(action:()->Unit) {
+        interact();dialogDepth++;bullets.suspend(true)
+        try {action()}finally {dialogDepth--;bullets.suspend(dialogDepth>0);interact()}
+    }
+    private fun showDiagnostics():Unit=dialog {
+        val text=JTextArea(diagnosticsSnapshot(),11,80).apply {isEditable=false;font=Theme.font(14);lineWrap=true;wrapStyleWord=true}
+        val pane=JDialog(frame,"播放诊断",true).apply {
+            contentPane=Theme.panel(BorderLayout(0,10),Theme.surface).apply {
+                border=EmptyBorder(15,15,15,15);add(JScrollPane(text),BorderLayout.CENTER)
+                add(Theme.button("关闭") {dispose()},BorderLayout.SOUTH)
+            }
+            pack();setLocationRelativeTo(frame)
+        }
+        val update=Timer(1000) {text.text=diagnosticsSnapshot()}
+        try {update.start();pane.isVisible=true} finally {update.stop();pane.dispose();showStats=false}
+    }
+    private fun showRecent()=dialog {
+        val text=JTextArea(diagnostics.recent().ifBlank {"暂无错误记录"},18,85).apply {isEditable=false;font=Theme.font(13);lineWrap=true;wrapStyleWord=true;caretPosition=0}
+        JOptionPane.showMessageDialog(frame,JScrollPane(text),"最近播放信息",JOptionPane.PLAIN_MESSAGE)
+    }
+    fun diagnosticsSnapshot()="${room.kind} · ${if(automatic)"自动" else "手动"} · ${current.label}\n${current.cdn} / ${current.protocol.uppercase()} · ${current.height}p · ${current.bitrate/1000} kbps\n位置 ${formatTime(position())} · 播放意图 ${coordinator.playWhenReady} · 重试 ${coordinator.recoveryAttempts}/8\n$statsText\n自动升档：基于稳定播放探测（非带宽容量测量）；卡顿回退后冷却120秒\n弹幕 ${danmaku.status} · ${danmaku.density.title}/${danmaku.area.title}\n${bullets.snapshot()}"
+    private fun position()=seekAcknowledgement.target ?: pendingPosition.takeIf {it>0} ?: component.mediaPlayer().status().time().coerceAtLeast(0)
+    private fun seekTo(position:Long) {
+        if(room.kind==ContentKind.LIVE)return
+        coordinator.intentionalSeek(now());danmaku.setPlaying(false)
+        probes.reset();readySince=0
+        val length=component.mediaPlayer().status().length()
+        val target=if(length>0)position.coerceIn(0,length) else position.coerceAtLeast(0)
+        seekAcknowledgement.request(target,now());pendingPosition=target;applyPendingPosition()
+        progress.reset(now(),target)
+        if(!coordinator.playWhenReady)component.mediaPlayer().controls().setPause(true)
+        savePosition(target,length);interact()
+    }
+    private fun retry() {
+        val previous=if(ended)0 else position();cancelPending();probes.reset();failed.clear();coordinator.resetRecovery()
+        if(ended)coordinator.playIntentChanged(true,now())
+        pendingPosition=previous;refreshSource(false)
+    }
+    private fun recover(reason:String,preferLower:Boolean=false,forceRefresh:Boolean=false,contentChanged:Boolean=false) {
+        if(recovering || closed)return
+        probes.trouble(now())
+        diagnostics.record("$reason; ${current.cdn}/${current.protocol}/${current.label}")
+        if(!coordinator.playWhenReady) {showError("$reason · 点击重新连接重试");return}
+        cancelPending();failed.add(current.id)
+        if(!coordinator.beginRecovery()) {showError("多次尝试后仍无法播放，请查看错误信息并重新连接");return}
+        val sourceKey=current.id+"|"+runCatching {java.net.URI(current.url).rawPath}.getOrDefault("")
+        val target=if(forceRefresh)null else RecoveryPolicy.next(room.streams,current,failed,automatic,room.kind,position(),coordinator.playWhenReady,preferLower)
+        if(target==null && coordinator.allowAuthRefresh(sourceKey))diagnostics.record("first URL refresh for source identity")
+        recovering=true;danmaku.setPlaying(false)
+        val token=generation;val delay=(coordinator.recoveryAttempts*1500).coerceAtMost(15_000)
+        message("$reason · 正在${if(target==null)"刷新播放地址" else "切换线路或清晰度"}（${coordinator.recoveryAttempts}/8）")
+        recoveryTimer=Timer(delay) {
+            recoveryTimer?.stop();recoveryTimer=null
+            if(!closed && token==generation) {
+                recovering=false
+                if(target!=null)open(target.stream,position()) else refreshSource(contentChanged)
+            }
+        }.apply {isRepeats=false;start()}
+    }
+    private fun refreshSource(contentChanged:Boolean,background:Boolean=false) {
+        if(recovering || refreshing || closed)return
+        refreshing=true;lastAuthRefresh=now()
+        val token=generation;val before=current;val oldRoom=room
+        if(!background) {recovering=true;danmaku.setPlaying(false);message("正在刷新播放地址…")}
+        future=executor.submit {
+            val result=runCatching {if(oldRoom.kind==ContentKind.VOD)repository.loadVideo(oldRoom.videoId.ifBlank {oldRoom.id}) else repository.loadRoom(oldRoom.id)}
+            onUi {
+                if(token!=generation || current.id!=before.id)return@onUi
+                refreshing=false;recovering=false
+                result.fold(onSuccess={updated->
+                    val changed=contentChanged || oldRoom.kind!=updated.kind || oldRoom.videoId!=updated.videoId
+                    val chosen=RecoveryPolicy.refreshed(updated.streams,before,automatic,throughput.bps,changed)
+                    if(chosen==null)showError("当前清晰度暂时不可用，请选择其他清晰度")
+                    else {
+                        val previous=position();room=updated
+                        seek.isVisible=room.kind!=ContentKind.LIVE;resumeDanmakuIfForeground()
+                        if(changed) {failed.clear();probes.reset()}
+                        diagnostics.record(if(background)"live token refreshed (VLC reopens source)" else "metadata refreshed")
+                        open(chosen,if(changed)updated.initialPositionMs else previous)
+                    }
+                },onFailure={error->
+                    diagnostics.record("metadata: ${error.message}")
+                    if(!background)showError("${error.message ?: "取流失败"} · 点击重新连接重试")
+                })
+            }
+        }
+    }
+    private fun showError(text:String) {
+        recovering=false;refreshing=false;terminalError=true;danmaku.setPlaying(false)
+        message(text);message.foreground=Theme.error;diagnostics.record(text);interact()
+    }
+    private fun savePosition(position:Long,length:Long) {
+        if(room.kind==ContentKind.VOD)runCatching {history.save(videoKey(),position,length)}.onFailure {diagnostics.record("resume save: ${it.message}")}
+    }
+    private fun saveCurrentPosition() {savePosition(if(ended)0 else position(),component.mediaPlayer().status().length())}
     private fun tick() {
-        if(closed) return
-        val media=component.mediaPlayer(); val time=media.status().time().coerceAtLeast(0); val length=media.status().length()
-        timing.text=if(room.kind==ContentKind.LIVE) "直播 · ${formatTime(time)}" else "${formatTime(time)} / ${formatTime(length)}"
-        if(!seek.valueIsAdjusting && length>0) seekBinding.update((time*1000/length).toInt().coerceIn(0,1000))
-        val since=coordinator.bufferingSince
-        if(!recovering && coordinator.playWhenReady && since!=null && now()-since>20_000 && now()-opened>20_000) recover("缓冲超时")
-        val menuOpen=MenuSelectionManager.defaultManager().selectedPath.isNotEmpty()
-        // libVLC can report BUFFERING between HLS segments while video continues.
-        // The explicit pause intent determines whether controls should stay visible.
-        val visible=ControlVisibility.visible(fullscreen,coordinator.playWhenReady && !terminalError,menuOpen,now(),lastInteraction)
-        if(java.lang.Boolean.getBoolean("huyatv.debugControls") && now()-lastControlDebug>=1000) {
-            lastControlDebug=now()
-            System.err.println("HUYA_CONTROLS fullscreen=$fullscreen wantsPlay=${coordinator.playWhenReady} nativePlaying=${media.status().isPlaying} menu=$menuOpen idleMs=${now()-lastInteraction} visible=$visible positionMs=$time")
+        if(closed)return
+        if(!recovering && !terminalError)applyPendingPosition()
+        val now=now();val media=component.mediaPlayer();val time=position();val length=media.status().length()
+        timing.text=if(room.kind==ContentKind.LIVE)"直播 · ${formatTime(time)}" else "${formatTime(time)} / ${formatTime(length)}"
+        if(!seek.valueIsAdjusting && length>0)seekBinding.update((time*1000/length).toInt().coerceIn(0,1000))
+        danmaku.setPlaying(coordinator.playWhenReady && media.status().isPlaying && !recovering && !terminalError)
+        if(now-lastStats>1000) {
+            lastStats=now
+            runCatching {media.media().info().statistics()}.getOrNull()?.let {stats->
+                throughput.update(now,stats.inputBytesRead().toLong() and 0xffffffffL)
+                if(coordinator.playWhenReady && (stats.picturesDisplayed()>displayedFrames || stats.audioBuffersPlayed()>playedAudioBuffers))progress.activity(now)
+                displayedFrames=stats.picturesDisplayed();playedAudioBuffers=stats.audioBuffersPlayed()
+                statsText="VLC 输入吞吐 ${throughput.bps/1000} kbps（已接收速率，非可用带宽）\n解码帧 ${stats.decodedVideo()} · 丢帧 ${stats.picturesLost()} · 缓冲 ${cache.toInt()}%（VLC 未提供缓冲时长）"
+            }
         }
-        if(controls.isVisible!=visible) { controls.isVisible=visible; top.isVisible=visible; revalidate(); repaint() }
+        val stalled=progress.buffering(now,media.status().time().coerceAtLeast(0),coordinator.playWhenReady,cache)
+        if(!recovering && !refreshing && !terminalError && seekAcknowledgement.target==null && coordinator.playWhenReady) {
+            if(stalled) {
+                if(coordinator.bufferingSince==null) {
+                    coordinator.phaseChanged(PlaybackPhase.BUFFERING,now);readySince=0
+                    if(probes.origin==null)probes.trouble(now)
+                }
+            } else if(media.status().isPlaying) {
+                coordinator.phaseChanged(PlaybackPhase.READY,now)
+                if(readySince==0L)readySince=now
+                probes.ready()
+            }
+        }
+        if(!recovering && !refreshing && !terminalError && seekAcknowledgement.target==null && coordinator.playWhenReady) {
+            val since=coordinator.bufferingSince
+            val rollback=probes.rollback(now,since)
+            if(rollback!=null) {
+                diagnostics.record("stable-playback probe stalled; restoring previous quality")
+                failed.add(current.id)
+                open(QualityOptions.onLine(room.streams,rollback,current.cdn),position())
+            } else if(coordinator.frequentStalls(now,opened))recover("短时间内多次缓冲",preferLower=true)
+            else if(since!=null && now-since>12_000 && now-opened>12_000)recover("缓冲时间较长",preferLower=true)
+            else if(automatic && since!=null && now-opened>10_000) {
+                AdaptivePolicy.decide(room.streams,current,PlaybackSample(now,0,throughput.bps,true,room.kind==ContentKind.LIVE),opened,true,failed)?.let {next->
+                    probes.trouble(now);diagnostics.record("automatic downshift after input/buffering sample");open(next,position())
+                }
+            } else if(media.status().isPlaying) {
+                probes.candidate(room.streams,current,automatic,throughput.bps>0,now,opened,readySince,failed)?.let {next->
+                    diagnostics.record("stable-playback probe ${current.label} -> ${next.label}; no capacity estimate")
+                    probes.begin(current);open(next,position())
+                }
+            }
+            if(room.kind==ContentKind.LIVE && now-lastAuthRefresh>15_000 && HuyaSigner.needsRefresh(current.url,System.currentTimeMillis()))refreshSource(false,background=true)
+            if(media.status().isPlaying && readySince>0 && now-readySince>120_000) {failed.clear();coordinator.resetRecovery()}
+        }
+        if(now-lastSaved>10_000 && seekAcknowledgement.target==null) {lastSaved=now;saveCurrentPosition();if(showStats)diagnostics.record(statsText)}
+        val menuOpen=MenuSelectionManager.defaultManager().selectedPath.isNotEmpty() || dialogDepth>0 || frame.ownedWindows.any {it is Dialog && it.isVisible}
+        val visible=ControlVisibility.visible(fullscreen,coordinator.playWhenReady && !terminalError,menuOpen,now,lastInteraction)
+        if(java.lang.Boolean.getBoolean("huyatv.debugControls") && now-lastControlDebug>=1000) {
+            lastControlDebug=now
+            System.err.println("HUYA_CONTROLS fullscreen=$fullscreen wantsPlay=${coordinator.playWhenReady} nativePlaying=${media.status().isPlaying} menu=$menuOpen idleMs=${now-lastInteraction} visible=$visible positionMs=$time")
+        }
+        if(controls.isVisible!=visible) {
+            controls.isVisible=visible;top.isVisible=visible;revalidate();repaint()
+            component.videoSurfaceComponent().cursor=if(visible)Cursor.getDefaultCursor() else Toolkit.getDefaultToolkit().createCustomCursor(java.awt.image.BufferedImage(1,1,2),Point(0,0),"hidden")
+        }
     }
     fun toggleFullscreen() {
-        fullscreen=!fullscreen; frame.graphicsConfiguration.device.fullScreenWindow=if(fullscreen) frame else null
-        fullscreenButton.text=if(fullscreen) "退出全屏 F11" else "全屏 F11"; interact()
+        fullscreen=!fullscreen;frame.graphicsConfiguration.device.fullScreenWindow=if(fullscreen)frame else null
+        fullscreenButton.text=if(fullscreen)"退出全屏 F11" else "全屏 F11";interact()
     }
-    fun key(code:Int) { when(code) { KeyEvent.VK_F11 -> toggleFullscreen(); KeyEvent.VK_SPACE -> togglePause(); KeyEvent.VK_LEFT -> seekBy(-10_000); KeyEvent.VK_RIGHT -> seekBy(10_000); KeyEvent.VK_M -> component.mediaPlayer().audio().mute() }; interact() }
-    private fun seekBy(delta:Long) { if(room.kind!=ContentKind.LIVE) { coordinator.intentionalSeek(now()); component.mediaPlayer().controls().setTime((position()+delta).coerceIn(0,component.mediaPlayer().status().length().coerceAtLeast(0))) } }
-    fun close() { if(closed) return; closed=true; timer.stop(); if(fullscreen) { fullscreen=false; frame.graphicsConfiguration.device.fullScreenWindow=null }; component.release() }
-    private fun formatTime(ms:Long):String { val seconds=(ms/1000).coerceAtLeast(0); return if(seconds>=3600) "%d:%02d:%02d".format(seconds/3600,seconds/60%60,seconds%60) else "%02d:%02d".format(seconds/60,seconds%60) }
+    fun key(code:Int) {
+        when(code) {KeyEvent.VK_F11->toggleFullscreen();KeyEvent.VK_SPACE->togglePause();KeyEvent.VK_LEFT->seekTo(position()-10_000);KeyEvent.VK_RIGHT->seekTo(position()+10_000);KeyEvent.VK_M->component.mediaPlayer().audio().mute()}
+        interact()
+    }
+    fun close() {
+        if(closed)return
+        saveCurrentPosition();closed=true;cancelPending();probes.reset();timer.stop();danmaku.close();bullets.close()
+        Toolkit.getDefaultToolkit().removeAWTEventListener(inputListener);frame.removeWindowListener(windowListener)
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(wakeKeys)
+        if(fullscreen) {fullscreen=false;frame.graphicsConfiguration.device.fullScreenWindow=null}
+        component.release()
+    }
+    private fun formatTime(ms:Long):String {
+        val seconds=(ms/1000).coerceAtLeast(0)
+        return if(seconds>=3600)"%d:%02d:%02d".format(seconds/3600,seconds/60%60,seconds%60) else "%02d:%02d".format(seconds/60,seconds%60)
+    }
 }

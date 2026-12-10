@@ -1,32 +1,35 @@
-# 虎牙 TV Windows x64 预览版
+# 虎牙 TV Windows x64 · test6
 
-解压整个压缩包后双击 `HuyaTV.exe`，无需安装 Java 或 VLC。请保留 `app`、`runtime` 和 `vlc` 文件夹。首次打开需要联网取得真实房间资料。
+解压整个便携包后双击 `HuyaTV.exe`，无需安装Java或VLC。保留 `app`、`runtime`、`vlc` 和许可证文件夹。与同版APK复用取流、画质、登录协议与弹幕核心；[功能对齐要求](../docs/feature-parity.md)适用于两端。
 
-- 输入房间号或虎牙官方链接，Enter 进入。
-- 收藏以 16:9 封面卡片显示；右键卡片查看回放或移除。
-- 支持直播、轮播、历史回放、分页回放列表和直接视频链接。
-- 播放器提供自动/手动清晰度、同清晰度线路切换、音量、静音和重连；自动模式在连接或缓冲失败时尝试其他线路及更低码率。
-- F11 或双击画面全屏，空格播放/暂停，左右键回放快退/快进 10 秒，Esc 退出全屏或返回。全屏播放 5 秒无操作后隐藏控制条，移动鼠标唤醒。
+## 使用
 
-收藏保存在 `%LOCALAPPDATA%\HuyaTV\rooms.json`。无需虎牙账号也可播放公开内容；本桌面预览版没有账号登录。直播源来自虎牙公开网页与接口，服务端变化、地区网络及主播状态可能影响可用性。
+- 首页支持封面矩阵、房间状态、分页收藏和折叠的“添加房间”。Enter进入，方向键选择卡片；右键、菜单键或Shift+F10管理卡片。
+- “扫码登录”使用虎牙APP扫码并在手机确认；登录后显示昵称并自动读取关注。首页保留“同步收藏”，合并旧本地收藏并双向同步；后台自动读取不上传旧本地条目。
+- 登录后新收藏自动同步虎牙关注。“从本机删除”仅本机隐藏，后续同步不会恢复；“取消虎牙关注并删除”确认后取消账号关注；“仅保存在本机”不上传。账号菜单可恢复隐藏关注、重新扫码或退出。失败操作按账号保存并有限重试，写入后读取关注确认结果。
+- 支持直播、房间轮播、分页历史回放、官方视频链接和回放续播；接近结尾清除续播记录。
+- 自动/手动画质采用后台实际档位、名称和顺序，同码率不同画质保留；没有1080p上限。线路按当前画质的CDN及协议选择。
+- 普通播放控制条闲置5秒隐藏，窗口和全屏均适用，鼠标/键盘唤出。F11或双击画面切换全屏，空格暂停，左右键快退/快进10秒，M静音，Esc退出全屏或返回。
+- 弹幕每次进入默认关闭。“弹幕：关”打开设置：精简/丰富密度，顶部/底部/全屏位置；显示设置保留，开启状态不保留。关闭、退出或最小化断开，暂停/缓冲清掉当前文字；不发送聊天。
+- “诊断”和“错误信息”提供VLC统计、重试及弹幕状态。输入吞吐是已接收速率，不代表可用网络带宽；不伪造缓冲时长。自动模式遇到真实停滞会降档/换线，稳定后谨慎逐档试升，失败后回退并冷却。
 
-## 源码与构建
+## 数据与边界
 
-这是独立 Gradle JVM 工程，直接编译 Android 工程中的 `core/*.kt` 与 `data/HuyaRepository.kt`、`HuyaHttp.kt`（账号解析依赖也纳入编译），不修改或替换 Android Media3。
+默认目录 `%LOCALAPPDATA%\HuyaTV`：原有`rooms.json`继续使用；会话用Windows当前用户DPAPI加密，其他文件保存收藏同步、回放续播和弹幕设置。退出保留手动本地收藏，加密会话不能跨Windows用户复制使用。
 
-需要 Windows x64、JDK 17、Gradle 8.13。依赖：Kotlin 2.3.0、VLCJ 4.11.0、VLC 3.0.23 x64、OkHttp 4.12.0、Gson 2.13.2、Guava 33.3.1。可用 `JAVA_HOME`、`GRADLE_USER_HOME` 指向本地目录。
+直播和房间轮播使用实时弹幕。独立历史视频暂无可核验的历史弹幕源，会明确提示不可用，不混入当前直播间聊天；与Android版限制一致。
+
+替身测试不能代替真实账号写入验收。每次交付报告单独记录实际扫码、读关注、账号修改及原生播放验证范围，便携包不预置真实账号会话。
+
+## 构建与同步维护
+
+需要JDK17、Gradle8.13、VLC3.0.23x64；使用Kotlin2.3、VLCJ4.11、OkHttp4.12、Gson2.13、JNA5.14和Guava33.3。版本来自根目录`version.properties`。用户要求的双端同步规则记录在根目录`AGENTS.md`。
 
 ```powershell
-gradle -p desktop test installDist
-gradle -p desktop networkProbe -PprobeRoom=29385237
-gradle -p desktop renderPreview -PpreviewFile=build/preview.png
-desktop\build-windows.ps1 -Jdk C:\tools\jdk17 -Gradle C:\tools\gradle\bin\gradle.bat -Vlc C:\tools\vlc-3.0.23 -OutputZip C:\outputs\HuyaTV-Windows-x64-preview1.zip
+# 工程根目录联合验证
+.\scripts\verify-both.ps1 -JavaHome C:\tools\jdk17 -SdkPath '你的Android SDK' -UseSystemProxy
+# 打包；已有镜像时用ImageRoot指定新的工作目录
+.\desktop\build-windows.ps1 -Jdk C:\tools\jdk17 -Gradle C:\tools\gradle\bin\gradle.bat -Vlc C:\tools\vlc-3.0.23 -OutputZip C:\outputs\HuyaTV-Windows-x64-test6.zip
 ```
 
-开发运行可用 `gradle -p desktop run`，同时设置环境变量 `HUYATV_VLC_PATH` 为 VLC x64 目录。原生解码探针：打包后的 `HuyaTV.exe --native-probe 29385237`，或使用运行时 Java 与 `app\*` classpath 调用 `io.github.huyatv.desktop.MainKt --native-probe 29385237`。探针检查至少 20 帧真实视频被解码且播放时钟推进，不输出带签名播放地址。
-
-`--render` 在无窗口模式绘制实际 Swing 首页，封面来自同一真实虎牙资料接口；它只验证 UI 布局，不代表画面播放测试。
-
-## 限制
-
-这是桌面调试预览，不含弹幕、付费内容、直播搜索推荐或账号同步。自动清晰度采用共享的保守初始选择与失败恢复；尚未接入 VLC 实时吞吐量的升码率决策。
+`--render <file.png>`绘制隔离示例数据的实际Swing首页；`HuyaTV.exe --native-probe 29385237`验证匿名媒体解码。`desktop/probes/NativeParityProbe.java`为显式运行的原生集成探针，使用隔离数据检查清屏、全屏、视频上的弹幕、暂停切画质和续播，不修改真实账号；人工弹幕文字标注“布局验证”。

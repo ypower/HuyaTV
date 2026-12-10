@@ -29,11 +29,18 @@ class DesktopStateTest {
         assertEquals("d", DesktopPlaybackOptions.chooseLine(streams,current,"TX")?.id)
         assertNull(DesktopPlaybackOptions.chooseLine(streams,current,"HW"))
     }
-    @Test fun controlsHideOnlyDuringActiveFullscreenPlaybackAndReturnAfterMovement() {
+    @Test fun controlsHideDuringActivePlaybackInEitherWindowModeAndReturnAfterMovement() {
         assertFalse(ControlVisibility.visible(true,true,false,6001,0))
         assertTrue(ControlVisibility.visible(true,false,false,6001,0))
-        assertTrue(ControlVisibility.visible(false,true,false,6001,0))
+        assertFalse(ControlVisibility.visible(false,true,false,6001,0))
         assertTrue(ControlVisibility.visible(true,true,true,6001,0))
         assertTrue(ControlVisibility.visible(true,true,false,6500,6400))
+    }
+    @Test fun lineSwitchPreservesBackendQualityIdentityEvenWhenBitrateMatches() {
+        val current=StreamVariant("a","a","蓝光4M",4000000,"AL","hls",1080,true,"gear-a")
+        val wrong=StreamVariant("wrong","b","超清4M",4000000,"TX","hls",720,true,"gear-b")
+        val correct=current.copy(id="correct",cdn="TX",protocol="flv")
+        assertEquals("correct",DesktopPlaybackOptions.chooseLine(listOf(current,wrong,correct),current,"TX")?.id)
+        assertNull(DesktopPlaybackOptions.chooseLine(listOf(current,wrong),current,"TX"))
     }
 }
