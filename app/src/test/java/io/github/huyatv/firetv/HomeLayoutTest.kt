@@ -23,6 +23,30 @@ import java.io.File
 @Config(sdk=[28],qualifiers="w960dp-h540dp-land-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class HomeLayoutTest {
+    @Test fun playerControlsAndDanmakuFitTheTvViewportWithDefaultOff() {
+        val context=RuntimeEnvironment.getApplication()
+        val intent=android.content.Intent(context,PlayerActivity::class.java).putExtra("room","13579")
+        val controller=Robolectric.buildActivity(PlayerActivity::class.java,intent).create()
+        val activity=controller.get()
+        val root=activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+        root.measure(View.MeasureSpec.makeMeasureSpec(960,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(540,View.MeasureSpec.EXACTLY));root.layout(0,0,960,540)
+        val button=activity.findViewById<android.widget.Button>(R.id.danmaku_button)
+        val position=IntArray(2);button.getLocationInWindow(position)
+        assertEquals("弹幕：关",button.text.toString());assertTrue(position[0]+button.width<=960)
+        val overlay=activity.findViewById<DanmakuOverlay>(R.id.danmaku_overlay)
+        assertEquals(View.GONE,overlay.visibility)
+        // Render a clearly labelled layout sample, using the real Android Canvas overlay.
+        button.text="弹幕：示例"
+        activity.findViewById<View>(R.id.playback_status).parent.let {(it as View).visibility=View.GONE}
+        overlay.visibility=View.VISIBLE
+        root.measure(View.MeasureSpec.makeMeasureSpec(960,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(540,View.MeasureSpec.EXACTLY));root.layout(0,0,960,540)
+        overlay.running=true;overlay.configure(io.github.huyatv.firetv.core.DanmakuDensity.RICH,io.github.huyatv.firetv.core.DanmakuArea.BOTTOM)
+        overlay.offer(io.github.huyatv.firetv.core.DanmakuMessage("弹幕位置示例 · 底部"))
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500))
+        val bitmap=Bitmap.createBitmap(960,540,Bitmap.Config.ARGB_8888);root.draw(Canvas(bitmap))
+        File("build/tv-danmaku-test5.png").outputStream().use {bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}
+        controller.destroy()
+    }
     @Test fun firstPosterRowFitsTvViewportAndManualSyncStaysVisible() {
         val context=RuntimeEnvironment.getApplication()
         CloudFavorites(context).clear()

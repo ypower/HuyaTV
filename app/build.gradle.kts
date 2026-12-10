@@ -7,8 +7,8 @@ android {
         applicationId = "io.github.huyatv.firetv"
         minSdk = 24
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.0.0-test4"
+        versionCode = 5
+        versionName = "1.0.0-test5"
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

@@ -37,4 +37,9 @@ class RepositoryTest {
         val repo=HuyaRepository { url -> if(url.contains("profileRoom")) profile else video }
         assertTrue(repo.loadRoom("29385237").streams.any { it.url=="https://cdn.huya.com/original.m3u8?vid=99" })
     }
+    @Test fun loopKeepsDistinctBackendQualityNamesEvenForTheSameAddress() {
+        val sameUrl=video.replace("/360.m3u8","/720.m3u8")
+        val repo=HuyaRepository {url->if(url.contains("profileRoom"))profile else sameUrl}
+        assertEquals(listOf("720P","360P"),QualityOptions.choices(repo.loadRoom("29385237").streams).take(2).map {it.label})
+    }
 }

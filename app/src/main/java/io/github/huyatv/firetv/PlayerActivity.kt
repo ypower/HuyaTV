@@ -39,6 +39,8 @@ class PlayerActivity:Activity() {
     private lateinit var retryButton:Button
     private lateinit var stats:TextView
     private lateinit var qualityButton:Button
+    private lateinit var danmakuButton:Button
+    private lateinit var danmaku:DanmakuPanel
     private var engine:PlaybackEngine?=null
     private var info:RoomInfo?=null
     private var current:StreamVariant?=null
@@ -93,10 +95,17 @@ class PlayerActivity:Activity() {
         val root=FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         videoView=PlayerView(this).apply { keepScreenOn=true; controllerShowTimeoutMs=0; controllerAutoShow=false; controllerHideOnTouch=false; useController=true }
         root.addView(videoView,FrameLayout.LayoutParams(-1,-1))
+        val bullets=DanmakuOverlay(this).apply {id=R.id.danmaku_overlay}
+        root.addView(bullets,FrameLayout.LayoutParams(-1,-1).apply {topMargin=TvUi.dp(this@PlayerActivity,76);bottomMargin=TvUi.dp(this@PlayerActivity,90)})
+        danmaku=DanmakuPanel(this,bullets) {if(::danmakuButton.isInitialized) {
+            danmakuButton.text=if(danmaku.enabled)"弹幕：开"else"弹幕：关"
+            danmakuButton.contentDescription="弹幕设置，${danmaku.status}"
+        }}
         toolbar=TvUi.row(this).apply { id=R.id.player_chrome; setBackgroundColor(0xdd0b1020.toInt()); setPadding(TvUi.dp(this@PlayerActivity,16),TvUi.dp(this@PlayerActivity,8),TvUi.dp(this@PlayerActivity,16),TvUi.dp(this@PlayerActivity,8)) }
         toolbar.addView(TvUi.button(this,"返回") { finish() })
         qualityButton=TvUi.button(this,"清晰度：自动") { chooseQuality() }; toolbar.addView(qualityButton)
         toolbar.addView(TvUi.button(this,"线路") { chooseLine() })
+        danmakuButton=TvUi.button(this,"弹幕：关") {danmaku.show(this)}.apply {id=R.id.danmaku_button};toolbar.addView(danmakuButton)
         toolbar.addView(TvUi.button(this,"诊断") { showStats=!showStats; stats.visibility=if(showStats) View.VISIBLE else View.GONE; if(showStats) stats.text=engine?.stats(current,automatic) ?: "尚未开始播放" })
         toolbar.addView(TvUi.button(this,"错误信息") { AlertDialog.Builder(this).setTitle("最近播放信息").setMessage(diagnostics.recent().ifBlank { "暂无记录" }).setPositiveButton("关闭",null).show() })
         root.addView(toolbar,FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
@@ -160,6 +169,7 @@ class PlayerActivity:Activity() {
     }
     override fun onStart() {
         super.onStart(); foreground=true
+        danmaku.resume(input.takeIf {validated && !isVideo})
         if(validated) {
             coordinator.resetRecovery(); failed.clear()
             val room=info; val source=current
@@ -226,6 +236,7 @@ class PlayerActivity:Activity() {
                 if(recoveryPending) { recoveryTicket++; recoveryPending=false; current?.let { failed.remove(it.id) } }
                 readySince=SystemClock.elapsedRealtime()
                 if(!loading) messagePanel.visibility=View.GONE
+                danmaku.setPlaying(engine?.player?.isPlaying==true)
             }
             Player.STATE_ENDED -> if(info?.let { coordinator.afterEnd(it.kind) }==EndAction.REFRESH_ROOM) recover("直播或轮播流已结束，正在更新",forceRefresh=true,forceSync=true) else {
                 info?.let { store.savePosition(it.videoId,0,0) }; showMessage("回放已播放完",fatal=true)
@@ -279,6 +290,7 @@ class PlayerActivity:Activity() {
         override fun run() {
             if(!foreground) return
             val playback=engine; val room=info; val source=current; val now=SystemClock.elapsedRealtime()
+            danmaku.setPlaying(playback?.player?.isPlaying==true)
             if(playback!=null && room!=null && source!=null) {
                 if(showStats) stats.text=playback.stats(source,automatic)
                 if(playback.player.playWhenReady && !loading && !recoveryPending) {
@@ -327,7 +339,7 @@ class PlayerActivity:Activity() {
         if(fatal) { showChrome(); retryButton.requestFocus() }
         else if(chromeVisible) { showChrome() }
     }
-    private fun showError(text:String) { loading=false; recoveryTicket++; recoveryPending=false; engine?.player?.stop(); showMessage(text,true) }
+    private fun showError(text:String) { loading=false; recoveryTicket++; recoveryPending=false; engine?.player?.stop();danmaku.setPlaying(false);showMessage(text,true) }
     override fun onKeyDown(keyCode:Int,event:KeyEvent):Boolean {
         when(keyCode) {
             KeyEvent.KEYCODE_MENU -> { chooseQuality(); return true }
@@ -342,6 +354,7 @@ class PlayerActivity:Activity() {
                 val player=engine?.player
                 playIntent=when(keyCode) { KeyEvent.KEYCODE_MEDIA_PLAY->true; KeyEvent.KEYCODE_MEDIA_PAUSE->false; else->!(player?.playWhenReady ?: playIntent) }
                 if(player!=null) player.playWhenReady=playIntent
+                if(!playIntent)danmaku.setPlaying(false)
                 return true
             }
             KeyEvent.KEYCODE_DPAD_UP -> if(!videoView.isControllerFullyVisible) { videoView.showController(); qualityButton.requestFocus(); return true }
@@ -350,6 +363,7 @@ class PlayerActivity:Activity() {
     }
     override fun onSaveInstanceState(outState:Bundle) { rememberPosition(); outState.putLong("position",position); outState.putBoolean("play",playIntent); outState.putBoolean("automatic",automatic); outState.putString("source",current?.id ?: savedSourceId); super.onSaveInstanceState(outState) }
     override fun onStop() {
+        danmaku.pause()
         foreground=false; generation++; recoveryTicket++; recoveryPending=false; loading=false; refreshingToken=false
         handler.removeCallbacksAndMessages(null); future?.cancel(true); session.cancelRequests(); rememberPosition()
         val room=info; val playback=engine
@@ -357,5 +371,5 @@ class PlayerActivity:Activity() {
         videoView.player=null; engine=null; playback?.release()
         super.onStop()
     }
-    override fun onDestroy() { session.close(); executor.shutdownNow(); super.onDestroy() }
+    override fun onDestroy() {danmaku.close();session.close(); executor.shutdownNow(); super.onDestroy() }
 }

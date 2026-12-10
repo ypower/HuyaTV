@@ -79,10 +79,10 @@ class MainActivity:Activity() {
         val open=TvUi.button(this,"进入房间") { validate { openRoom(input.text.toString()) } }.apply { id=R.id.open_room }
         actions.addView(open)
         actions.addView(TvUi.button(this,"回放") { validate { val id=Inputs.room(input.text.toString());lastInput=id;showCatalogue(id,1) } })
-        actions.addView(TvUi.button(this,"收藏") { validate { val id=Inputs.room(input.text.toString());store.add(id);lastInput=id;showHome() } })
+        actions.addView(TvUi.button(this,if(account.isSignedIn())"收藏并同步"else"收藏") {validate {val id=Inputs.room(input.text.toString());lastInput=id;account.addFavorite(id)}})
         actions.addView(TvUi.button(this,"更多") { AlertDialog.Builder(this).setItems(arrayOf("打开视频链接","刷新房间封面","同步虎牙关注")) { _,which -> when(which) {0->videoDialog();1->{metadata.clear();showHome()};2->account.synchronize()} }.show() })
         search.addView(actions)
-        val rooms=(cloud.rooms()+store.rooms()).distinctBy {it.id}
+        val rooms=account.visibleRooms()
         body.addView(TvUi.spacer(this,20))
         val heading=TvUi.row(this)
         val section=TvUi.row(this)
@@ -110,7 +110,7 @@ class MainActivity:Activity() {
             pager.addView(TvUi.label(this,"${homePage+1} / $pages",14f))
             pager.addView(TvUi.button(this,"下一页") {homePage++;showHome()}.apply {isEnabled=homePage+1<pages});body.addView(pager)
         }
-        body.addView(TvUi.spacer(this,14));body.addView(TvUi.label(this,"方向键选择    确定播放    长按或菜单键查看回放",11f).apply {setTextColor(0xff7186a5.toInt())})
+        body.addView(TvUi.spacer(this,14));body.addView(TvUi.label(this,"方向键选择    确定播放    长按或菜单键：回放、删除与同步",11f).apply {setTextColor(0xff7186a5.toInt())})
         input.setOnEditorActionListener { _,action,_->if(action==EditorInfo.IME_ACTION_GO || action==EditorInfo.IME_ACTION_DONE) { validate { openRoom(input.text.toString()) }; true } else false }
         (cards.firstOrNull() ?: open).requestFocus()
     }
@@ -123,10 +123,19 @@ class MainActivity:Activity() {
         }
     }
     private fun roomMenu(room:SavedRoom) {
-        val local=store.rooms().any {it.id==room.id}
-        AlertDialog.Builder(this).setTitle(room.name).setItems(arrayOf("进入直播间","查看历史回放",if(local) "移除本地收藏" else "加入本地收藏")) { _,which ->
-            when(which) {0->openRoom(room.id);1->showCatalogue(room.id,1);2->{if(local)store.remove(room.id)else store.add(room.id,room.name);showHome()}}
-        }.show()
+        val choices=mutableListOf<Pair<String,()->Unit>>()
+        choices+="进入直播间" to {openRoom(room.id)}
+        choices+="查看历史回放" to {showCatalogue(room.id,1)}
+        choices+="从本机删除" to {account.deleteLocal(room)}
+        if(account.isSignedIn()) {
+            if(account.isFollowed(room.id))choices+="取消虎牙关注并删除" to {
+                AlertDialog.Builder(this).setTitle("取消关注 ${room.name}？").setMessage("将同步取消虎牙账号中的关注，并从本机移除。网络失败时保留待同步操作。")
+                    .setNegativeButton("取消",null).setPositiveButton("取消关注并删除") {_,_->account.removeFollowing(room)}.show()
+            }
+            choices+="收藏并同步虎牙" to {account.addFavorite(room.id,room.name)}
+            choices+="仅保存在本机" to {account.addFavorite(room.id,room.name,true)}
+        }
+        AlertDialog.Builder(this).setTitle(room.name).setItems(choices.map {it.first}.toTypedArray()) {_,which->choices[which].second()}.show()
     }
     private fun hydrate(card:CoverCard,room:SavedRoom,token:Int) {
         fun present(data:RoomPresentation) {card.update(data.name,data.title.ifBlank {"房间 ${room.id}"},data.state);images.load(card.image,data.cover);store.updateSavedName(room.id,data.name)}

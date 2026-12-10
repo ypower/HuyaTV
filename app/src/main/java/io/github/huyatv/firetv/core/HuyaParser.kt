@@ -63,7 +63,7 @@ object HuyaParser {
         }
         return out.toString()
     }
-    private fun literals(html:String,key:String):List<JsonElement> {
+    internal fun literals(html:String,key:String):List<JsonElement> {
         val pattern=Regex("[\"']?\\b${Regex.escape(key)}[\"']?\\s*[:=]\\s*")
         return pattern.findAll(html).mapNotNull { m -> runCatching {
             val start=m.range.last+1
@@ -92,10 +92,10 @@ object HuyaParser {
             val h=number(v,"sHeight").toInt().takeIf { it>0 } ?: height(label,definition)
             val rawRate=number(v,"iBitrate")
             val rate=if(rawRate>0) (if(rawRate<100_000) rawRate*1000 else rawRate).coerceAtMost(100_000_000).toInt() else when { h<=0->6_000_000; h<=360->600_000; h<=540->1_000_000; h<=720->2_000_000; else->6_000_000 }
-            results+=StreamVariant("vod-${definition}-${results.size}",url,label,rate,URI(url).host,if(url.substringBefore('?').endsWith(".m3u8")) "hls" else "mp4",h,rawRate>0)
+            results+=StreamVariant("vod-${definition}-${results.size}",url,label,rate,URI(url).host,if(url.substringBefore('?').endsWith(".m3u8")) "hls" else "mp4",h,rawRate>0,"vod|$definition|$label|${text(v,"iCodecType")}")
         }
         check(results.isNotEmpty()) { "没有可公开播放的视频清晰度，可能已删除或需要登录" }
-        return results.distinctBy { it.url }
+        return results.distinctBy {it.url to it.qualityId}
     }
     fun parseVideos(html:String):List<VideoInfo> {
         val roots=listOf("userPageLiveRecordVideoRsp","userPageVideoLisRsp","userPageVideoRsp").flatMap { literals(html,it) }
@@ -112,7 +112,7 @@ object HuyaParser {
             if(root.isJsonPrimitive) runCatching { JsonParser.parseString(String(BaseEncoding.base64().decode(root.asString),Charsets.UTF_8)) }.getOrNull() else root
         }
         val all=roots.flatMap { objects(it).toList() }
-        val qualities=all.filter { it.has("iBitRate") && it.has("sDisplayName") }.distinctBy { text(it,"iBitRate") }
+        val qualities=all.filter {it.has("iBitRate") && it.has("sDisplayName")}.distinctBy {q->listOf("iBitRate","sDisplayName","iCodecType","iHEVCBitRate","iCompatibleFlag","sAdditionalParam").map {text(q,it)}}
         val infos=all.filter { it.has("sStreamName") || it.has("sn") }
         val result=mutableListOf<StreamVariant>(); val now=System.currentTimeMillis()
         for(info in infos) {
@@ -123,14 +123,16 @@ object HuyaParser {
                 if(base.isBlank() || name.isBlank()) continue
                 val anti=text(info,prefix+"AntiCode").ifBlank { text(info,prefix+"AntiCodeSrc") }
                 val signed=runCatching { HuyaSigner.sign(anti,name,uid.toLongOrNull() ?: 10_000_000_001L,now) }.getOrNull() ?: continue
-                val rates=if(qualities.isEmpty()) listOf<Pair<String,Int>>("原画" to 0) else qualities.map { text(it,"sDisplayName") to number(it,"iBitRate").coerceIn(0,100_000).toInt() }
-                for((label,kbps) in rates) {
+                val rates=if(qualities.isEmpty())listOf(Triple("原画",0,"live|default")) else qualities.map {q->
+                    Triple(text(q,"sDisplayName"),number(q,"iBitRate").coerceIn(0,100_000).toInt(),"live|"+listOf("iBitRate","sDisplayName","iCodecType","iHEVCBitRate","iCompatibleFlag","sAdditionalParam").joinToString("|"){text(q,it)})
+                }
+                for((label,kbps,qualityId) in rates) {
                     val rate=(if(kbps>0) kbps else originalBitrateKbps.takeIf { it>0 } ?: 8000)*1000
                     val url=runCatching { https(base.trimEnd('/')+"/"+name+if(protocol=="hls") ".m3u8?" else ".flv?") }.getOrNull() ?: continue
-                    result+=StreamVariant("$cdn-$protocol-$kbps",url+signed+(if(kbps>0) "&ratio=$kbps" else ""),label,rate,cdn,protocol,height(label))
+                    result+=StreamVariant("$cdn-$protocol-$qualityId",url+signed+(if(kbps>0) "&ratio=$kbps" else ""),label,rate,cdn,protocol,height(label),true,qualityId)
                 }
             }
         }
-        return result.distinctBy { it.url }
+        return result.distinctBy {it.url to it.qualityId}
     }
 }

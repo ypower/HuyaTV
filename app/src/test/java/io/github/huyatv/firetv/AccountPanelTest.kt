@@ -38,11 +38,43 @@ class AccountPanelTest {
         panel.close();controller.pause().stop().destroy()
     }
 
+    @Test fun loggedInAdditionAutomaticallyPushesAndAccountRemovalPullsBackTheResult() {
+        val controller=Robolectric.buildActivity(Activity::class.java).setup();val activity=controller.get()
+        val cloud=CloudFavorites(activity).apply {clear()};val api=FakeAccountService();val queue=QueuedExecutor()
+        val vault=MemoryAccount().apply {rememberAccount("123","真实昵称");writeCookies("fake-test-session")}
+        val panel=AccountPanel(activity,cloud,vault,api,queue) {}
+        panel.addFavorite("13579","主播")
+        queue.next();shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("13579" to true),api.writes)
+        assertTrue(cloud.rooms().any {it.id=="13579"})
+        panel.removeFollowing(SavedRoom("13579","主播"))
+        queue.next();shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf("13579" to true,"13579" to false),api.writes)
+        assertFalse(panel.visibleRooms().any {it.id=="13579"})
+        panel.close();controller.pause().stop().destroy()
+    }
+    @Test fun backgroundingDiscardsAnAlreadyLoadedSnapshotBeforeItReachesTheUi() {
+        val controller=Robolectric.buildActivity(Activity::class.java).setup();val activity=controller.get()
+        val cloud=CloudFavorites(activity).apply {clear()};val queue=QueuedExecutor()
+        val vault=MemoryAccount().apply {rememberAccount("123","真实昵称");writeCookies("fake-test-session")}
+        val panel=AccountPanel(activity,cloud,vault,FakeAccountService(),queue) {}
+        panel.synchronize(true);queue.next();panel.onBackground();shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(cloud.rooms().isEmpty())
+        panel.close();controller.pause().stop().destroy()
+    }
     private class FakeAccountService:AccountService {
+        val following=mutableListOf(HuyaFollow("29385237","主播","标题","",true,"456"))
+        val writes=mutableListOf<Pair<String,Boolean>>()
         override fun createQrLogin()=HuyaQrChallenge("test-qr",byteArrayOf())
         override fun pollQrLogin(qrId:String)=HuyaQrPoll(2,"登录成功",HuyaAccount("123","真实昵称"))
         override fun checkAccount()=HuyaAccount("123","真实昵称")
-        override fun fetchFollowing()=listOf(HuyaFollow("29385237","主播","标题","",true,"456"))
+        override fun fetchFollowing()=following.toList()
+        override fun setFollowing(roomId:String,following:Boolean,expectedAccountUid:String):String {
+            check(expectedAccountUid=="123");writes+=roomId to following
+            this.following.removeAll {it.roomId==roomId}
+            if(following)this.following+=HuyaFollow(roomId,"主播","标题","",true,"999")
+            return roomId
+        }
         override fun logout() {}
         override fun cancelRequests() {}
         override fun close() {}

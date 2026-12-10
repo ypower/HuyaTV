@@ -4,6 +4,8 @@ import com.google.gson.Gson
 import com.google.gson.JsonParser
 import io.github.huyatv.firetv.core.HuyaAccountParser
 import io.github.huyatv.firetv.core.HuyaWupCodec
+import io.github.huyatv.firetv.core.HuyaParser
+import io.github.huyatv.firetv.core.Inputs
 import okhttp3.Call
 import okhttp3.Cookie
 import okhttp3.CookieJar
@@ -30,6 +32,7 @@ interface AccountService:Closeable {
     fun pollQrLogin(qrId:String):HuyaQrPoll
     fun checkAccount():HuyaAccount?
     fun fetchFollowing():List<HuyaFollow>
+    fun setFollowing(roomId:String,following:Boolean,expectedAccountUid:String):String = throw IOException("当前账号服务不支持修改关注")
     fun logout()
     fun cancelRequests()
 }
@@ -108,6 +111,24 @@ class HuyaAccountClient(
         throw IOException("虎牙关注列表页数过多，请稍后重试")
     }
 
+    override fun setFollowing(roomId:String,following:Boolean,expectedAccountUid:String):String {
+        val id=Inputs.room(roomId)
+        val account=checkAccount() ?: throw IOException("请先登录虎牙账号")
+        if(account.uid!=expectedAccountUid)throw IOException("账号已切换，请重新同步收藏")
+        val profileUrl="https://mp.huya.com/cache.php".toHttpUrl().newBuilder().addQueryParameter("m","Live").addQueryParameter("do","profileRoom").addQueryParameter("roomid",id).build()
+        val data=HuyaParser.profileData(String(execute(Request.Builder().url(profileUrl).get().build()),Charsets.UTF_8))
+        val profile=data.get("profileInfo")?.takeIf {it.isJsonObject}?.asJsonObject
+        val live=data.get("liveData")?.takeIf {it.isJsonObject}?.asJsonObject
+        val target=HuyaParser.text(profile,"uid").ifBlank {HuyaParser.text(live,"uid")}.toLongOrNull()?.takeIf {it>0} ?: throw IOException("无法取得该主播的关注信息")
+        val canonical=HuyaParser.text(profile,"profileRoom").ifBlank {HuyaParser.text(live,"profileRoom")}.ifBlank {id}
+        val cookie=jar.header("https://www.huya.com/".toHttpUrl())
+        val sessionGuid=jar.named("guid") ?: guid
+        val packet=HuyaWupCodec.encodeSubscription(account.uid.toLong(),sessionGuid,cookie,target,following,sequence.getAndIncrement())
+        val baseInfo=HuyaWupCodec.baseInfo(account.uid.toLong(),sessionGuid,cookie).toByteString().base64()
+        val url="https://cdnws.api.huya.com/".toHttpUrl().newBuilder().addQueryParameter("baseinfo",baseInfo).build()
+        HuyaWupCodec.decodeSubscription(execute(Request.Builder().url(url).header("Origin","https://www.huya.com").post(packet.toRequestBody("application/octet-stream".toMediaType())).build()))
+        return Inputs.room(canonical)
+    }
     override fun logout() {
         profileCache=null
         try { execute(Request.Builder().url("https://udblgn.huya.com/web/v2/logout").get().build()) } catch (_: IOException) { }

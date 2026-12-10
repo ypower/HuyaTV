@@ -73,8 +73,27 @@ object HuyaAccountParser {
 
 data class HuyaFollowingPage(val items: List<HuyaFollow>, val total: Int, val pageSize: Int, val pageIndex: Int)
 
-/** Minimal JCE/WUP v3 codec for the official website's read-only following method. */
+/** Minimal JCE/WUP v3 codec for the official website's profile and own-account following methods. */
 object HuyaWupCodec {
+    fun encodeSubscription(uid:Long,guid:String,cookies:String,presenterUid:Long,following:Boolean,requestId:Int=1):ByteArray {
+        val user=Writer().apply {number(0,uid);string(1,guid);string(2,"");string(3,"webh5&1.0.0&huya");string(4,cookies);number(5,0);string(6,"");string(7,"")}.bytes()
+        val request=Writer().apply {structure(0,Writer().apply {structure(0,user);number(1,presenterUid);number(2,if(following)1 else 2);string(3,"web");emptyMap(4)}.bytes())}.bytes()
+        val params=Writer().apply {byteMap(0,mapOf("tReq" to request))}.bytes()
+        val packet=Writer().apply {number(1,3);number(2,0);number(3,0);number(4,requestId.toLong());string(5,"huyauserui");string(6,if(following)"addSubscribe"else"delSubscribe");binary(7,params);number(8,15000);emptyMap(9);emptyMap(10)}.bytes()
+        return ByteBuffer.allocate(packet.size+4).putInt(packet.size+4).put(packet).array()
+    }
+    fun decodeSubscription(bytes:ByteArray):Int {
+        if(bytes.size<4 || ByteBuffer.wrap(bytes).int!=bytes.size)throw IOException("虎牙收藏更改响应长度无效")
+        val envelope=Reader(bytes.copyOfRange(4,bytes.size)).fields()
+        val params=Reader(envelope[7] as? ByteArray ?: throw IOException("虎牙收藏更改响应为空")).fields()[0] as? Map<*,*> ?: throw IOException("虎牙收藏更改格式无效")
+        val status=params[""] as? ByteArray ?: throw IOException("虎牙收藏更改缺少状态")
+        val code=Reader(status).fields()[0] as? Long ?: throw IOException("虎牙收藏更改状态无效")
+        if(code!=0L)throw IOException("虎牙收藏更改未完成（$code）")
+        val response=Reader(params["tRsp"] as? ByteArray ?: throw IOException("虎牙收藏更改缺少结果")).fields()[0] as? Map<*,*> ?: throw IOException("虎牙收藏更改结果无效")
+        val relation=response[0] as? Long ?: throw IOException("虎牙未确认关注状态")
+        if(relation !in 0..Int.MAX_VALUE.toLong())throw IOException("虎牙返回无效关注状态")
+        return relation.toInt()
+    }
     fun encodeProfile(viewerUid:Long,targetUid:Long,guid:String,cookies:String,requestId:Int=1):ByteArray {
         val user=Writer().apply {number(0,viewerUid);string(1,guid);string(2,"");string(3,"webh5&1.0.0&huya");string(4,cookies);number(5,0);string(6,"");string(7,"")}.bytes()
         val request=Writer().apply {structure(0,Writer().apply {structure(0,user);number(1,targetUid)}.bytes())}.bytes()
@@ -138,7 +157,7 @@ object HuyaWupCodec {
         return HuyaFollowingPage(items, integer(2), integer(3), integer(4))
     }
 
-    private class Writer {
+    internal class Writer {
         private val output = ByteArrayOutputStream()
         private val stream = DataOutputStream(output)
         private fun head(tag: Int, type: Int) { if (tag < 15) stream.writeByte((tag shl 4) or type) else { stream.writeByte(0xf0 or type); stream.writeByte(tag) } }
@@ -156,10 +175,11 @@ object HuyaWupCodec {
         fun structure(tag: Int, bytes: ByteArray) { head(tag, 10); stream.write(bytes); head(0, 11) }
         fun byteMap(tag: Int, values: Map<String, ByteArray>) { head(tag, 8); number(0, values.size.toLong()); values.forEach { (key, value) -> string(0, key); binary(1, value) } }
         fun emptyMap(tag: Int) { head(tag, 8); number(0, 0) }
+        fun strings(tag:Int,values:List<String>) {head(tag,9);number(0,values.size.toLong());values.forEach {string(0,it)}}
         fun bytes() = output.toByteArray()
     }
 
-    private class Reader(bytes: ByteArray) {
+    internal class Reader(bytes: ByteArray) {
         private val input = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
         fun fields(depth: Int = 0): Map<Int, Any> {
             if (depth > 24) throw IOException("虎牙关注数据层级过深")

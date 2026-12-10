@@ -5,4 +5,6 @@
     <item name="playback_status" type="id"/>
     <item name="player_chrome" type="id"/>
     <item name="sync_favorites" type="id"/>
+    <item name="danmaku_button" type="id"/>
+    <item name="danmaku_overlay" type="id"/>
 </resources>

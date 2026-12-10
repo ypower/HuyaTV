@@ -11,7 +11,7 @@ class HuyaRepository(private val fetchText:(String)->String) {
         if(room.kind==ContentKind.LOOP) {
             val variants=if(room.videoId.isNotBlank()) runCatching { loadVideo(room.videoId).streams }.getOrDefault(room.streams) else room.streams
             check(variants.isNotEmpty()) { "该轮播暂时没有可用视频" }
-            return room.copy(streams=(variants+room.streams).distinctBy { it.url })
+            return room.copy(streams=(variants+room.streams).distinctBy { it.url to QualityOptions.key(it) })
         }
         var streams=HuyaParser.parseLiveStreams(fetchText("https://www.huya.com/$id"),viewerUid,room.originalBitrateKbps)
         if(streams.isEmpty()) streams=HuyaParser.parseLiveStreams(fetchText("https://m.huya.com/$id"),viewerUid,room.originalBitrateKbps)
