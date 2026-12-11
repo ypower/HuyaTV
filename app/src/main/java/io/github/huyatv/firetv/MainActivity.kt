@@ -39,9 +39,11 @@ class MainActivity:Activity() {
     private var cataloguePage=1
     private var loading=false
     private var firstResume=true
+    private lateinit var updater:io.github.huyatv.firetv.updates.UpdateUi
 
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
+        updater=io.github.huyatv.firetv.updates.UpdateUi(this)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
         store=RoomStore(this)
         cloud=CloudFavorites(this)
@@ -91,6 +93,7 @@ class MainActivity:Activity() {
         heading.addView(section,LinearLayout.LayoutParams(0,-2,1f))
         heading.addView(TvUi.button(this,"添加房间") {entryExpanded=!entryExpanded;search.visibility=if(entryExpanded) View.VISIBLE else View.GONE;if(entryExpanded)input.requestFocus()})
         heading.addView(TvUi.button(this,"同步收藏") {account.synchronize()}.apply {id=R.id.sync_favorites;isEnabled=!account.isSynchronizing();contentDescription="手动同步虎牙收藏"})
+        heading.addView(TvUi.button(this,"检查更新") {updater.show()}.apply {updater.bind(this)})
         body.addView(heading)
         body.addView(TvUi.label(this,account.syncStatus(),12f).apply {setTextColor(if(account.isSynchronizing())0xffffbc68.toInt()else 0xff91a3bc.toInt())})
         body.addView(TvUi.spacer(this,8));body.addView(search);body.addView(status)
@@ -190,9 +193,10 @@ class MainActivity:Activity() {
         val title=video.title.take(160)+(if(video.date.isNotBlank()) "  ·  ${video.date}" else "")
         target.addView(TvUi.button(this,title) { startActivity(Intent(this,PlayerActivity::class.java).putExtra("video",video.id)) }.apply { maxLines=2 },LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin=TvUi.dp(this@MainActivity,8) })
     }
-    override fun onResume() { super.onResume(); if(firstResume) firstResume=false else if(catalogueRoom==null) showHome() else if(loading) showCatalogue(catalogueRoom!!,cataloguePage);account.onForeground() }
+    override fun onResume() { super.onResume(); if(firstResume) firstResume=false else if(catalogueRoom==null) showHome() else if(loading) showCatalogue(catalogueRoom!!,cataloguePage);account.onForeground();updater.start() }
+    override fun onPause() {updater.stop();super.onPause()}
     override fun onStop() {val interrupted=loading;cancelLoad();loading=interrupted;account.onBackground();super.onStop() }
     override fun onSaveInstanceState(outState:Bundle) { if(catalogueRoom==null) lastInput=findViewById<EditText>(R.id.room_input)?.text?.toString() ?: lastInput; outState.putString("input",lastInput); super.onSaveInstanceState(outState) }
     @Deprecated("Legacy TV remote back dispatch") override fun onBackPressed() {if(catalogueRoom!=null)showHome()else if(entryExpanded){entryExpanded=false;showHome()}else super.onBackPressed()}
-    override fun onDestroy() {cancelLoad();account.close();images.close();session.close();executor.shutdownNow();super.onDestroy() }
+    override fun onDestroy() {updater.close();cancelLoad();account.close();images.close();session.close();executor.shutdownNow();super.onDestroy() }
 }

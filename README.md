@@ -2,7 +2,7 @@
 
 面向 **Android TV / Fire TV** 与 **Windows x64** 的虎牙直播、轮播和回放客户端。围绕大屏浏览、遥控器操作和桌面播放设计，两端同步维护功能与版本。
 
-**当前版本：1.0.1** · [下载正式版](https://github.com/ypower/HuyaTV/releases/latest) · [Windows 使用说明](desktop/README.md)
+**当前版本：1.0.2** · [下载正式版](https://github.com/ypower/HuyaTV/releases/latest) · [Windows 使用说明](desktop/README.md)
 
 ## 功能
 
@@ -17,6 +17,7 @@
 | 封面首页 | 横幅封面矩阵展示收藏与房间状态，支持分页、房间输入和卡片管理 |
 | 弹幕 | 每次进入播放默认关闭；提供精简 / 丰富两档密度，以及顶部 / 底部 / 全屏位置，记住显示设置 |
 | 自动清屏 | 播放界面闲置 5 秒隐藏普通控制层，遥控器、键盘或鼠标可唤出；错误提示和弹窗保持可操作 |
+| APK 自动更新 | 开机联网后及打开应用时检查 GitHub 正式版，自动下载并校验包名、版本、SHA-256 与签名；首页提供检查 / 安装入口，由系统确认安装，不打断播放，仅限 Android / Fire TV |
 | 大屏与桌面 | Android 支持电视遥控器焦点导航；Windows 支持窗口 / 全屏、快捷键和鼠标操作，便携包自带运行环境与 VLC |
 
 登录后的自动刷新负责读取关注；手动“同步收藏”才会合并既有本地收藏并上传需要同步的条目。“从本机删除”保持本机隐藏，不修改账号关注；“取消虎牙关注并删除”需要明确确认。标记为“仅保存在本机”的条目不会上传。
@@ -29,9 +30,9 @@
 
 | 平台 | 文件与安装方式 |
 | --- | --- |
-| Android TV / Fire TV | 安装 `HuyaTV-1.0.1.apk`；最低 Android 7.0 / API 24，不依赖 Google Play 服务 |
-| Windows x64 | 完整解压 `HuyaTV-Windows-x64-1.0.1.zip`，运行 `HuyaTV.exe`，保留 `app`、`runtime`、`vlc` 与许可证目录，无需另外安装 Java 或 VLC |
-| 源码 | 下载 `HuyaTV-1.0.1-source.zip`，或克隆本仓库 |
+| Android TV / Fire TV | 安装 `HuyaTV-1.0.2.apk`；最低 Android 7.0 / API 24，不依赖 Google Play 服务 |
+| Windows x64 | 完整解压 `HuyaTV-Windows-x64-1.0.2.zip`，运行 `HuyaTV.exe`，保留 `app`、`runtime`、`vlc` 与许可证目录，无需另外安装 Java 或 VLC |
+| 源码 | 下载 `HuyaTV-1.0.2-source.zip`，或克隆本仓库 |
 
 Android 包名为 `io.github.huyatv.firetv`。发行 APK 保持既有签名身份，内部版本号递增，支持覆盖安装并保留本地数据；自行构建时需要使用相同签名密钥才能覆盖已有安装。
 
@@ -66,6 +67,7 @@ flowchart TB
 | 协议与模型 | `app/src/main/java/io/github/huyatv/firetv/core/`：房间 / 视频解析、播放签名、输入识别、画质档位、恢复与自适应策略、弹幕协议和布局 |
 | 共享网络访问 | `app/src/main/java/io/github/huyatv/firetv/data/` 中的 `HuyaHttp`、`HuyaRepository`、`HuyaAccountClient`、`HuyaDanmakuClient`：HTTP 会话、节目目录、账号与只读弹幕连接 |
 | Android 应用 | `app/`：首页与回放目录、账号 / 收藏界面、Media3 播放器、生命周期、诊断、Keystore 会话和本地存储 |
+| APK 更新 | `app/.../updates/`：开机任务、正式版清单、后台下载、包校验与前台安装确认；仅 Android / Fire TV |
 | Windows 应用 | `desktop/src/main/kotlin/io/github/huyatv/desktop/`：Swing 首页、VLC 原生播放、全屏与控制层、账号 / 收藏同步、DPAPI 会话和续播记录 |
 | 版本与验证 | `version.properties` 统一显示版本和平台内部版本；`scripts/verify-both.ps1` 联合运行双端测试、Android lint 与构建 |
 | 发布打包 | Android Gradle 生成 APK；`desktop/build-windows.ps1` 使用 JDK app image 打包 Windows 启动器、精简 JRE、VLC 和许可证 |
@@ -73,6 +75,8 @@ flowchart TB
 两端分别管理原生播放器和界面状态，共用数据语义与策略。播放恢复遵守暂停、拖动和画质选择的用户意图，避免过期请求或旧媒体事件覆盖当前播放；账号同步按账号隔离待执行操作，写入后重新读取关注列表核对结果。
 
 账号会话在本机加密保存：Android 使用 Keystore，Windows 使用当前用户 DPAPI。Windows 数据默认位于 `%LOCALAPPDATA%\HuyaTV`。发行文件不预置账号登录态；退出登录后保留手动本地收藏。
+
+APK 更新优先读取正式版附件 `update.json`，GitHub API 作为备用。发布时用 `scripts/write-update-manifest.ps1 -Apk <已签名的版本 APK> -Output <update.json>` 生成清单，与 APK 一起上传到同一正式版。首次手动安装后打开一次应用；系统强制停止或后台限制可能推迟开机任务，启动应用会补查。应用不静默安装更新。
 
 ## 开发与构建
 
@@ -100,7 +104,7 @@ Android 正式构建：
 Windows 构建与打包：
 
 ```powershell
-.\desktop\build-windows.ps1 -Jdk 'C:\tools\jdk17' -Gradle 'C:\tools\gradle\bin\gradle.bat' -Vlc 'C:\tools\vlc-3.0.23' -OutputZip 'C:\outputs\HuyaTV-Windows-x64-1.0.1.zip'
+.\desktop\build-windows.ps1 -Jdk 'C:\tools\jdk17' -Gradle 'C:\tools\gradle\bin\gradle.bat' -Vlc 'C:\tools\vlc-3.0.23' -OutputZip 'C:\outputs\HuyaTV-Windows-x64-1.0.2.zip'
 ```
 
 双端新增功能和行为修改须同步适配与验证，具体约定见 [功能清单](docs/feature-parity.md) 与 [项目维护要求](AGENTS.md)。播放策略见 [稳定性与直播延时](docs/playback-stability.md)。自动测试与原生播放、真机解码和真实账号操作的验证范围分别记录在发行附件中。

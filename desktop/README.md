@@ -1,4 +1,4 @@
-# 虎牙 TV Windows x64 · 1.0.1
+# 虎牙 TV Windows x64 · 1.0.2
 
 解压整个便携包后双击 `HuyaTV.exe`，无需安装Java或VLC。保留 `app`、`runtime`、`vlc` 和许可证文件夹。与同版APK复用取流、画质、登录协议与弹幕核心；[功能对齐要求](../docs/feature-parity.md)适用于两端。
 
@@ -29,7 +29,7 @@
 # 工程根目录联合验证
 .\scripts\verify-both.ps1 -JavaHome C:\tools\jdk17 -SdkPath '你的Android SDK' -UseSystemProxy
 # 打包；已有镜像时用ImageRoot指定新的工作目录
-.\desktop\build-windows.ps1 -Jdk C:\tools\jdk17 -Gradle C:\tools\gradle\bin\gradle.bat -Vlc C:\tools\vlc-3.0.23 -OutputZip C:\outputs\HuyaTV-Windows-x64-1.0.1.zip
+.\desktop\build-windows.ps1 -Jdk C:\tools\jdk17 -Gradle C:\tools\gradle\bin\gradle.bat -Vlc C:\tools\vlc-3.0.23 -OutputZip C:\outputs\HuyaTV-Windows-x64-1.0.2.zip
 ```
 
 `--render <file.png>`绘制隔离示例数据的实际Swing首页；`HuyaTV.exe --native-probe 29385237`验证匿名媒体解码。`desktop/probes/NativeParityProbe.java`为显式运行的原生集成探针，使用隔离数据检查清屏、全屏、视频上的弹幕、暂停切画质和续播，不修改真实账号；人工弹幕文字标注“布局验证”。

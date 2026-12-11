@@ -2,6 +2,8 @@
 
 The user requires future functional changes to be implemented and verified on both targets in the same iteration. UI layouts may follow each platform's input conventions; the features and data semantics must agree.
 
+Explicit user exception (2026-12-11): automatic boot/startup release checking and APK downloading applies only to Android / Fire TV. Windows retains manual release downloads; matching version metadata and the shared playback functionality remain maintained together. Boot work is best effort under OS scheduling and force-stop restrictions; opening the Android app schedules a supplemental check. Installation always requires system approval.
+
 | Feature | Shared behavior / release acceptance |
 | --- | --- |
 | Sources | Huya live rooms, room loops, paged historical video catalogue, direct official room/video links; no Douyu/Bilibili |
