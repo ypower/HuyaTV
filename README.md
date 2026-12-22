@@ -2,7 +2,7 @@
 
 面向 **Android TV / Fire TV** 与 **Windows x64** 的虎牙直播、轮播和回放客户端。围绕大屏浏览、遥控器操作和桌面播放设计，两端同步维护功能与版本。
 
-**当前版本：1.0.3** · [下载正式版](https://github.com/ypower/HuyaTV/releases/latest) · [Windows 使用说明](desktop/README.md)
+**当前版本：1.0.4** · [下载正式版](https://github.com/ypower/HuyaTV/releases/latest) · [Windows 使用说明](desktop/README.md)
 
 ## 功能
 
@@ -31,14 +31,17 @@
 
 | 平台 | 文件与安装方式 |
 | --- | --- |
-| Android TV / Fire TV | 安装 `HuyaTV-1.0.3.apk`；最低 Android 7.0 / API 24，不依赖 Google Play 服务 |
-| Windows x64 | 完整解压 `HuyaTV-Windows-x64-1.0.3.zip`，运行 `HuyaTV.exe`，保留 `app`、`runtime`、`vlc` 与许可证目录，无需另外安装 Java 或 VLC |
-| 源码 | 下载 `HuyaTV-1.0.3-source.zip`，或克隆本仓库 |
+| Android TV / Fire TV | 安装 `HuyaTV-1.0.4.apk`；最低 Android 7.0 / API 24，不依赖 Google Play 服务 |
+| Windows x64 | 完整解压 `HuyaTV-Windows-x64-1.0.4.zip`，运行 `HuyaTV.exe`，保留 `app`、`runtime`、`vlc` 与许可证目录，无需另外安装 Java 或 VLC |
+| 源码 | 下载 `HuyaTV-1.0.4-source.zip`，或克隆本仓库 |
 
 Android 包名为 `io.github.huyatv.firetv`。发行 APK 保持既有签名身份，内部版本号递增，支持覆盖安装并保留本地数据；自行构建时需要使用相同签名密钥才能覆盖已有安装。
 
 - **电视**：方向键选择，确定键进入；菜单键或长按卡片管理收藏，播放中可打开画质与弹幕设置。返回键先收起控制层，再返回首页。
-- **Windows**：Enter 进入房间，右键 / 菜单键 / Shift+F10 管理卡片；F11 或双击视频切换全屏，空格暂停，左右键快退 / 快进 10 秒，M 静音，Esc 返回。
+- **电视回放**：视频区域的左右键或快进 / 快退键点按移动 5 秒，按住后连续移动，松开停止；显示目标位置、总时长和本次移动量。工具栏与弹窗中的方向键继续用于焦点导航。
+- **Windows**：Enter 进入房间，右键 / 菜单键 / Shift+F10 管理卡片；F11 或双击视频切换全屏，空格暂停，左右键点按快退 / 快进 5 秒，按住连续移动并显示位置，M 静音，Esc 返回。直播不支持快进。
+
+扫码登录目前同步身份和关注，尚未接入观赛卡播放授权。[官方账号绑定文档](https://dev.huya.com/docs/account-binding/dev/)列出的基本用户信息授权不等同于付费观看许可；本项目未找到可支持该能力的公开官方接口，已购卡账号仍需使用官方客户端观看收费场次。
 
 ## 架构
 
@@ -105,7 +108,7 @@ Android 正式构建：
 Windows 构建与打包：
 
 ```powershell
-.\desktop\build-windows.ps1 -Jdk 'C:\tools\jdk17' -Gradle 'C:\tools\gradle\bin\gradle.bat' -Vlc 'C:\tools\vlc-3.0.23' -OutputZip 'C:\outputs\HuyaTV-Windows-x64-1.0.3.zip'
+.\desktop\build-windows.ps1 -Jdk 'C:\tools\jdk17' -Gradle 'C:\tools\gradle\bin\gradle.bat' -Vlc 'C:\tools\vlc-3.0.23' -OutputZip 'C:\outputs\HuyaTV-Windows-x64-1.0.4.zip'
 ```
 
 双端新增功能和行为修改须同步适配与验证，具体约定见 [功能清单](docs/feature-parity.md) 与 [项目维护要求](AGENTS.md)。播放策略见 [稳定性与直播延时](docs/playback-stability.md)。自动测试与原生播放、真机解码和真实账号操作的验证范围分别记录在发行附件中。

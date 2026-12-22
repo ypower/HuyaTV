@@ -67,7 +67,7 @@ public class NativeParityProbe {
         }
         void decoded() throws Exception {waitFor(()->{var stats=component.mediaPlayer().media().info().statistics();return stats!=null && stats.decodedVideo()>=20 && component.mediaPlayer().status().time()>1000;},35,"Native video did not decode and advance");}
         @Override public void close() throws Exception {
-            String snapshot=edt(player::diagnosticsSnapshot)+"\nraw_time_ms="+component.mediaPlayer().status().time()+" length_ms="+component.mediaPlayer().status().length()+" state="+component.mediaPlayer().status().state()+" seekable="+component.mediaPlayer().status().isSeekable()+"\n"+edt(()->((JLabel)field(player,"message")).getText())+"\n"+((DesktopPlaybackDiagnostics)field(player,"diagnostics")).recent()+"\n\n";
+            String snapshot=edt(player::diagnosticsSnapshot)+"\nraw_time_ms="+component.mediaPlayer().status().time()+" length_ms="+component.mediaPlayer().status().length()+" state="+component.mediaPlayer().status().state()+" seekable="+component.mediaPlayer().status().isSeekable()+"\n"+edt(()->((DesktopMessage)field(player,"message")).getText())+"\n"+((DesktopPlaybackDiagnostics)field(player,"diagnostics")).recent()+"\n\n";
             Files.writeString(output.resolve("closing-diagnostics.txt"),snapshot,StandardOpenOption.CREATE,StandardOpenOption.APPEND);
             edt(()->{player.close();frame.dispose();return null;});
         }
@@ -104,7 +104,7 @@ public class NativeParityProbe {
                 check(!test.component.mediaPlayer().status().isPlaying(),"Pause failed");
                 if(room.getKind()!=ContentKind.LIVE) {
                     long before=test.component.mediaPlayer().status().time();edt(()->{player.key(KeyEvent.VK_RIGHT);return null;});
-                    seekAcknowledged(test,before+10_000,true,"PAUSED_SEEK");
+                    seekAcknowledged(test,before+5_000,true,"PAUSED_SEEK");
                     check(!test.component.mediaPlayer().status().isPlaying(),"Seeking unexpectedly resumed playback");
                     evidence.add("paused_seek_preserves_intent=true");
                 }

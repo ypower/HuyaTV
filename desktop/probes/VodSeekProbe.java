@@ -37,9 +37,9 @@ public class VodSeekProbe {
                 NativeParityProbe.edt(()->{test.player.key(KeyEvent.VK_SPACE);return null;});
                 NativeParityProbe.waitFor(()->test.component.mediaPlayer().status().state().toString().equals("PAUSED"),10,"VOD did not pause");
                 long before=test.component.mediaPlayer().status().time();
-                NativeParityProbe.edt(()->{test.player.key(KeyEvent.VK_RIGHT);return null;});
-                long paused=NativeParityProbe.seekAcknowledged(test,before+10_000,true,"PAUSED_SEEK");
-                evidence.add("paused_seek_requested_ms="+(before+10_000)+" acknowledged_ms="+paused+" paused=true");
+                NativeParityProbe.edt(()->{test.player.seekKey(KeyEvent.VK_RIGHT,true);test.player.seekKey(KeyEvent.VK_RIGHT,true);test.player.seekKey(KeyEvent.VK_RIGHT,false);return null;});
+                long paused=NativeParityProbe.seekAcknowledged(test,before+5_000,true,"PAUSED_SEEK");
+                evidence.add("paused_seek_requested_ms="+(before+5_000)+" acknowledged_ms="+paused+" paused=true");
                 NativeParityProbe.edt(()->{test.player.key(KeyEvent.VK_SPACE);return null;});
                 NativeParityProbe.waitFor(()->test.component.mediaPlayer().status().isPlaying() && test.component.mediaPlayer().status().time()>paused+1000,15,"Playback did not advance after paused seek");
                 NativeParityProbe.edt(()->{test.player.key(KeyEvent.VK_SPACE);return null;});

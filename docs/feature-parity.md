@@ -9,6 +9,8 @@ Explicit user exception (2026-12-11): automatic boot/startup release checking an
 | Sources | Huya live rooms, room loops, paged historical video catalogue, direct official room/video links; no Douyu/Bilibili |
 | Quality | Backend names and order, distinct same-rate gears, current-quality CDN/protocol switching, no1080p cap, decoder capability respected |
 | Playback | Auto/manual quality, bounded source recovery, token refresh, pause/seek intent preserved, diagnostics and actionable retry |
+| Seek controls | Seekable VOD/loops: tap5s, hold after450ms repeats5s every250ms without OS-repeat duplication; release/focus loss/dialog/lifecycle stop cancels. Keep pause intent and show target/total plus gesture delta; LIVE remains unseekable. |
+| Messages | Long player/pay/error text wraps within the viewport and scrolls when necessary; action buttons remain reachable. Windows home failures wrap too. |
 | Room availability | Confirmed OFF stops automatic reconnect/CDN/adaptive switches. Active room-pay flags take precedence over masked OFF; both targets show viewing-pass guidance and a paid home badge. Paid authorization, purchasing and official trial playback are unsupported; generic HTTP403 is not classified as a paywall. |
 | History | Standalone VOD resume persists across app restarts; near-end records clear; room loops use current server position |
 | Idle controls | Five seconds without interaction clears ordinary playback chrome in windowed/fullscreen playback; input wakes it; errors and dialogs remain usable |

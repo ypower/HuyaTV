@@ -60,7 +60,7 @@ class PlaybackEngine(context:Context,private val onState:(Int)->Unit,private val
     val player:ExoPlayer=ExoPlayer.Builder(app,DefaultRenderersFactory(app).setEnableDecoderFallback(true))
         .setMediaSourceFactory(DefaultMediaSourceFactory(app).setDataSourceFactory(renewingFactory))
         .setBandwidthMeter(meter).setTrackSelector(selector).setLoadControl(loadControl)
-        .setSeekBackIncrementMs(15_000).setSeekForwardIncrementMs(15_000).build()
+        .setSeekBackIncrementMs(5_000).setSeekForwardIncrementMs(5_000).build()
     private var released=false
     private var live=false
     private var decoderName="等待解码器"

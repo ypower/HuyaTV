@@ -14,6 +14,10 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[28])
 class PlaybackEngineLatencyTest {
+    @Test fun remoteSeekButtonsUseFiveSeconds() {
+        val engine=PlaybackEngine(RuntimeEnvironment.getApplication(),{},{},{},{})
+        try { assertEquals(5000L,engine.player.seekBackIncrement); assertEquals(5000L,engine.player.seekForwardIncrement) } finally { engine.release() }
+    }
     @Test fun liveHasSixSecondTargetAndBoundedCatchup() {
         val engine=PlaybackEngine(RuntimeEnvironment.getApplication(),{},{},{},{})
         try {
@@ -43,5 +47,3 @@ class PlaybackEngineLatencyTest {
     private fun room(kind:ContentKind)=RoomInfo("29385237","test","test","1",kind,videoId="video")
     private val source=StreamVariant("low","https://example.invalid/live.m3u8","low",1000)
 }
-
-

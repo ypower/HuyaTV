@@ -34,7 +34,11 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
     private val component:EmbeddedMediaPlayerComponent
     private val top=Theme.panel(BorderLayout(20,0),Theme.surface)
     private val controls=Theme.panel(BorderLayout(0,8),Theme.surface)
-    private val message=Theme.label("正在打开播放源…",13,Theme.muted)
+    private val message=DesktopMessage("正在打开播放源…",13,Theme.muted)
+    private val gesture=SeekGesture()
+    private val seekFeedback=DesktopSeekFeedback()
+    private var seekOrigin=0L
+    private val repeatTimer=Timer(40) {applySeekDelta(gesture.repeat(now()));seekFeedback.tick(now(),gesture.activeDirection!=0)}
     private val timing=Theme.label("00:00",13,Theme.muted)
     private val pause=Theme.button("暂停") {togglePause()}
     private val quality=Theme.button("自动清晰度") {qualityMenu()}
@@ -95,12 +99,13 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         false
     }
     private val windowListener=object:WindowAdapter() {
-        override fun windowIconified(e:WindowEvent) {danmaku.pause()}
+        override fun windowDeactivated(e:WindowEvent) {cancelSeek()}
+        override fun windowIconified(e:WindowEvent) {cancelSeek();danmaku.pause()}
         override fun windowDeiconified(e:WindowEvent) {resumeDanmakuIfForeground();interact()}
     }
     private val inputListener=AWTEventListener {event->
         if(!closed && event is MouseEvent && SwingUtilities.isDescendingFrom(event.component,this)) {
-            if(event.id==MouseEvent.MOUSE_PRESSED)interact()
+            if(event.id==MouseEvent.MOUSE_PRESSED) {cancelSeek();interact()}
             else if(event.id==MouseEvent.MOUSE_MOVED || event.id==MouseEvent.MOUSE_DRAGGED) {
                 val point=runCatching {event.locationOnScreen}.getOrNull()
                 if(point!=lastPointer) {lastPointer=point;interact()}
@@ -111,6 +116,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         VlcNative.configure();background=Color.BLACK
         component=EmbeddedMediaPlayerComponent("--no-video-title-show","--no-snapshot-preview","--quiet","--avcodec-hw=any")
         component.videoSurfaceComponent().background=Color.BLACK
+        component.videoSurfaceComponent().isFocusable=true
         component.mediaPlayer().input().enableMouseInputHandling(false);component.mediaPlayer().input().enableKeyInputHandling(false)
         top.border=EmptyBorder(14,22,14,22)
         top.add(Theme.button("← 返回") {back()},BorderLayout.WEST)
@@ -136,13 +142,13 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         tools.add(Theme.button("诊断") {showStats=!showStats;showDiagnostics()})
         tools.add(Theme.button("错误信息") {showRecent()});buttons.add(fullscreenButton)
         controls.add(Theme.panel(GridLayout(2,1,0,7),Theme.surface).apply {add(buttons);add(tools)},BorderLayout.CENTER)
-        controls.add(Theme.panel(BorderLayout(),Theme.surface).apply {add(message,BorderLayout.CENTER);add(timing,BorderLayout.EAST)},BorderLayout.SOUTH)
+        controls.add(Theme.panel(BorderLayout(),Theme.surface).apply {add(message,BorderLayout.CENTER);add(Theme.panel(GridLayout(2,1),Theme.surface).apply {add(seekFeedback);add(timing)},BorderLayout.EAST)},BorderLayout.SOUTH)
         add(controls,BorderLayout.SOUTH)
         bullets=DesktopDanmakuOverlay(frame,component.mediaPlayer())
         danmaku=DesktopDanmakuController(stateDir,bullets,dispatch={action->onUi(action)},changed=::updateDanmakuButton)
         VideoPointerBinding(component.videoSurfaceComponent()) {interact()}
         component.videoSurfaceComponent().addMouseListener(object:MouseAdapter() {
-            override fun mouseClicked(e:MouseEvent) {interact();if(e.clickCount==2)toggleFullscreen()}
+            override fun mouseClicked(e:MouseEvent) {component.videoSurfaceComponent().requestFocusInWindow();interact();if(e.clickCount==2)toggleFullscreen()}
         })
         Toolkit.getDefaultToolkit().addAWTEventListener(inputListener,AWTEvent.MOUSE_EVENT_MASK or AWTEvent.MOUSE_MOTION_EVENT_MASK)
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(wakeKeys)
@@ -191,7 +197,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
     fun start() {
         resumeDanmakuIfForeground()
         val initial=if(room.kind==ContentKind.VOD)history.position(videoKey()).takeIf {it>0} ?: room.initialPositionMs else room.initialPositionMs
-        open(current,initial);timer.start()
+        open(current,initial);timer.start();repeatTimer.start();SwingUtilities.invokeLater {if(!closed)component.videoSurfaceComponent().requestFocusInWindow()}
     }
     fun message(text:String) {message.text=text;message.foreground=Theme.muted}
     private fun updateDanmakuButton() {
@@ -215,7 +221,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         if(!controls.isVisible || !top.isVisible) {controls.isVisible=true;top.isVisible=true;revalidate();repaint()}
         component.videoSurfaceComponent().cursor=Cursor.getDefaultCursor()
     }
-    private fun cancelPending() {
+    private fun cancelPending() {cancelSeek();
         generation++;future?.cancel(true);future=null;recoveryTimer?.stop();recoveryTimer=null;recovering=false;refreshing=false
     }
     private fun switchSource(stream:StreamVariant) {
@@ -254,7 +260,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         pendingPosition=seekAcknowledgement.target ?: 0
         if(seekAcknowledgement.timedOut)diagnostics.record("seek acknowledgement timed out; native position=$actual")
     }
-    private fun togglePause() {
+    private fun togglePause() {cancelSeek();
         if(availabilityTerminal) {coordinator.playIntentChanged(true,now());retry();return}
         val wantsPlay=!coordinator.playWhenReady;coordinator.playIntentChanged(wantsPlay,now())
         probes.reset();readySince=0;progress.reset(now(),position())
@@ -266,7 +272,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         pause.text=if(wantsPlay)"暂停" else "播放";interact()
     }
     private fun popup(button:JButton,build:(JPopupMenu)->Unit) {
-        interact();val menu=JPopupMenu();menu.isLightWeightPopupEnabled=false;build(menu)
+        cancelSeek();interact();val menu=JPopupMenu();menu.isLightWeightPopupEnabled=false;build(menu)
         menu.show(button,0,-menu.preferredSize.height)
     }
     private fun qualityMenu():Unit=popup(quality) {menu->
@@ -297,7 +303,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         }
     }
     private fun dialog(action:()->Unit) {
-        interact();dialogDepth++;bullets.suspend(true)
+        cancelSeek();interact();dialogDepth++;bullets.suspend(true)
         try {action()}finally {dialogDepth--;bullets.suspend(dialogDepth>0);interact()}
     }
     private fun showDiagnostics():Unit=dialog {
@@ -307,14 +313,17 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
                 border=EmptyBorder(15,15,15,15);add(JScrollPane(text),BorderLayout.CENTER)
                 add(Theme.button("关闭") {dispose()},BorderLayout.SOUTH)
             }
-            pack();setLocationRelativeTo(frame)
+            pack();setSize(minOf(width,frame.width.coerceAtLeast(300)),minOf(height,frame.height.coerceAtLeast(200)));setLocationRelativeTo(frame)
         }
         val update=Timer(1000) {text.text=diagnosticsSnapshot()}
         try {update.start();pane.isVisible=true} finally {update.stop();pane.dispose();showStats=false}
     }
     private fun showRecent()=dialog {
         val text=JTextArea(diagnostics.recent().ifBlank {"暂无错误记录"},18,85).apply {isEditable=false;font=Theme.font(13);lineWrap=true;wrapStyleWord=true;caretPosition=0}
-        JOptionPane.showMessageDialog(frame,JScrollPane(text),"最近播放信息",JOptionPane.PLAIN_MESSAGE)
+        val pane=JDialog(frame,"最近播放信息",true).apply {
+            contentPane=Theme.panel(BorderLayout(0,8),Theme.surface).apply {add(JScrollPane(text),BorderLayout.CENTER);add(Theme.button("关闭") {dispose()},BorderLayout.SOUTH)}
+            setSize(minOf(800,frame.width),minOf(500,frame.height));setLocationRelativeTo(frame)
+        };try {pane.isVisible=true} finally {pane.dispose()}
     }
     fun diagnosticsSnapshot()="${room.kind} · ${if(automatic)"自动" else "手动"} · ${current.label}\n${current.cdn} / ${current.protocol.uppercase()} · ${current.height}p · ${current.bitrate/1000} kbps\n位置 ${formatTime(position())} · 播放意图 ${coordinator.playWhenReady} · 重试 ${coordinator.recoveryAttempts}/8\n$statsText\n自动：稳定优先；缺少带宽余量测量时不主动升档，可手动选择更高画质\n弹幕 ${danmaku.status} · ${danmaku.density.title}/${danmaku.area.title}\n${bullets.snapshot()}"
     private fun position()=seekAcknowledgement.target ?: pendingPosition.takeIf {it>0} ?: component.mediaPlayer().status().time().coerceAtLeast(0)
@@ -429,7 +438,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
             }
         }
     }
-    private fun showError(text:String) {
+    private fun showError(text:String) {cancelSeek();
         recovering=false;refreshing=false;terminalError=true;danmaku.setPlaying(false)
         message(text);message.foreground=Theme.error;diagnostics.record(text);interact()
     }
@@ -513,12 +522,26 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         fullscreenButton.text=if(fullscreen)"退出全屏 F11" else "全屏 F11";interact()
     }
     fun key(code:Int) {
-        when(code) {KeyEvent.VK_F11->toggleFullscreen();KeyEvent.VK_SPACE->togglePause();KeyEvent.VK_LEFT->seekTo(position()-10_000);KeyEvent.VK_RIGHT->seekTo(position()+10_000);KeyEvent.VK_M->component.mediaPlayer().audio().mute()}
+        when(code) {KeyEvent.VK_F11->toggleFullscreen();KeyEvent.VK_SPACE->togglePause();KeyEvent.VK_LEFT->{seekKey(code,true);seekKey(code,false)};KeyEvent.VK_RIGHT->{seekKey(code,true);seekKey(code,false)};KeyEvent.VK_M->component.mediaPlayer().audio().mute()}
         interact()
+    }
+    fun hasSeekKey(code:Int)=gesture.activeDirection==if(code==KeyEvent.VK_LEFT)-1 else 1
+    fun cancelSeek() {gesture.cancel();seekFeedback.isVisible=false}
+    fun seekKey(code:Int,pressed:Boolean) {
+        if(!closed)interact()
+        if(closed || room.kind==ContentKind.LIVE || terminalError || availabilityTerminal) {cancelSeek();return}
+        val direction=if(code==KeyEvent.VK_LEFT)-1 else 1
+        if(pressed) {if(!seekFeedback.isVisible)seekOrigin=position();applySeekDelta(gesture.press(direction,now()))} else {gesture.release(direction);seekFeedback.released(now())}
+    }
+    private fun applySeekDelta(delta:Long) {
+        if(delta==0L || closed || room.kind==ContentKind.LIVE)return
+        val duration=component.mediaPlayer().status().length()
+        val target=SeekGesture.target(position(),duration,delta)
+        seekTo(target);seekFeedback.show(target,duration,target-seekOrigin,now())
     }
     fun close() {
         if(closed)return
-        saveCurrentPosition();closed=true;cancelPending();probes.reset();timer.stop();danmaku.close();bullets.close()
+        cancelSeek();repeatTimer.stop();saveCurrentPosition();closed=true;cancelPending();probes.reset();timer.stop();danmaku.close();bullets.close()
         Toolkit.getDefaultToolkit().removeAWTEventListener(inputListener);frame.removeWindowListener(windowListener)
         KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(wakeKeys)
         if(fullscreen) {fullscreen=false;frame.graphicsConfiguration.device.fullScreenWindow=null}

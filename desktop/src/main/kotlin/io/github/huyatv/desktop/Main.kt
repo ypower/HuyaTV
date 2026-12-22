@@ -47,7 +47,7 @@ class DesktopApp @JvmOverloads constructor(private val store:FavoritesStore,priv
     private val repository=HuyaRepository(session::get)
     private var generation=0; private var player:NativePlayer?=null
     private var input=Theme.textField("29385237")
-    private var status=Theme.label("收藏喜欢的主播，打开即看。",14,Theme.muted)
+    private var status=DesktopMessage("收藏喜欢的主播，打开即看。",14,Theme.muted)
     private val images=java.util.concurrent.ConcurrentHashMap<String,BufferedImage>()
     private var lastRoom="29385237"
     private var showingCatalogue=false
@@ -83,10 +83,11 @@ class DesktopApp @JvmOverloads constructor(private val store:FavoritesStore,priv
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher { event ->
             val popupOpen=MenuSelectionManager.defaultManager().selectedPath.isNotEmpty()
             val otherWindow=KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow!==frame
-            if(closed || popupOpen || otherWindow)false
+            if(closed || popupOpen || otherWindow) {player?.cancelSeek();false}
+            else if(player!=null && event.keyCode in listOf(KeyEvent.VK_LEFT,KeyEvent.VK_RIGHT) && event.id in listOf(KeyEvent.KEY_PRESSED,KeyEvent.KEY_RELEASED) && (if(event.id==KeyEvent.KEY_RELEASED)player?.hasSeekKey(event.keyCode)==true else playerArrowTarget(event.component))) {player?.seekKey(event.keyCode,event.id==KeyEvent.KEY_PRESSED);true}
             else if(event.id==KeyEvent.KEY_PRESSED && event.keyCode==KeyEvent.VK_ESCAPE) {
                 player?.let { if(it.fullscreen) it.toggleFullscreen() else home(); true } ?: if(showingCatalogue) { home(); true } else false
-            } else if(event.id==KeyEvent.KEY_PRESSED && player!=null && event.keyCode in listOf(KeyEvent.VK_F11,KeyEvent.VK_SPACE,KeyEvent.VK_LEFT,KeyEvent.VK_RIGHT,KeyEvent.VK_M)) {
+            } else if(event.id==KeyEvent.KEY_PRESSED && player!=null && event.keyCode in listOf(KeyEvent.VK_F11,KeyEvent.VK_SPACE,KeyEvent.VK_M)) {
                 player?.key(event.keyCode); true
             } else false
         }
@@ -121,7 +122,7 @@ class DesktopApp @JvmOverloads constructor(private val store:FavoritesStore,priv
         actions.add(Theme.button("同步收藏") {account.synchronize()}.apply {isEnabled=!account.busy})
         actions.add(Theme.button("打开视频链接") {videoDialog()});title.add(actions,BorderLayout.EAST)
         body.add(title);body.add(Theme.space(10));body.add(entry)
-        status=Theme.label(account.status,13,if(account.busy)Theme.accent else Theme.muted).apply {alignmentX=Component.LEFT_ALIGNMENT}
+        status=DesktopMessage(account.status,13,if(account.busy)Theme.accent else Theme.muted).apply {alignmentX=Component.LEFT_ALIGNMENT}
         body.add(Theme.space(10));body.add(status);body.add(Theme.space(14))
         val grid=ResponsiveGrid(); val token=generation
         val rooms=account.visibleRooms();val pages=((rooms.size+17)/18).coerceAtLeast(1);homePage=homePage.coerceIn(0,pages-1)
@@ -195,7 +196,7 @@ class DesktopApp @JvmOverloads constructor(private val store:FavoritesStore,priv
         val body=Theme.panel().apply { layout=BoxLayout(this,BoxLayout.Y_AXIS); border=EmptyBorder(12,40,35,40) }
         val row=Theme.row(); row.add(Theme.button("← 我的收藏") { home() }); row.add(Theme.button("进入直播间",true) { openRoom(roomId) }); row.add(Theme.button("上一页") { catalogue(roomId,page-1) }.apply { isEnabled=page>1 }); val next=Theme.button("下一页") { catalogue(roomId,page+1) }.apply { isEnabled=false }; row.add(next); row.maximumSize=Dimension(Int.MAX_VALUE,50)
         body.add(row); body.add(Theme.space(28)); body.add(Theme.label("房间 $roomId 的历史回放",27,Theme.text,true)); body.add(Theme.space(12))
-        status=Theme.label("正在加载第 $page 页…",14,Theme.muted); body.add(status); body.add(Theme.space(20)); val grid=ResponsiveGrid(); body.add(grid); root.add(scroll(body),BorderLayout.CENTER); refresh()
+        status=DesktopMessage("正在加载第 $page 页…",14,Theme.muted); body.add(status); body.add(Theme.space(20)); val grid=ResponsiveGrid(); body.add(grid); root.add(scroll(body),BorderLayout.CENTER); refresh()
         executor.submit { runCatching { repository.loadVideos(roomId,page) }.fold(onSuccess={ videos -> SwingUtilities.invokeLater {
             if(generation==token) {
                 status.text=if(videos.isEmpty()) "这一页没有回放。" else "第 $page 页 · ${videos.size} 条回放"; next.isEnabled=videos.isNotEmpty() && page<50

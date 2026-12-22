@@ -111,3 +111,32 @@ class ResponsiveGrid: JPanel(GridLayout(0,3,20,20)) {
     }
     override fun getMaximumSize()=Dimension(Int.MAX_VALUE,preferredSize.height)
 }
+
+/** Plain text status viewport; bounded height leaves controls reachable. */
+class DesktopMessage(initial:String,size:Int=14,color:Color=Theme.muted):JScrollPane() {
+    val textArea=JTextArea(initial).apply {font=Theme.font(size);foreground=color;isEditable=false}
+    var text:String
+        get()=textArea.text
+        set(value) {textArea.text=value;textArea.caretPosition=0;revalidate()}
+        init {
+        textArea.lineWrap=true;textArea.wrapStyleWord=true;textArea.isOpaque=false
+        textArea.border=EmptyBorder(4,4,4,4)
+        viewport.view=textArea;viewport.isOpaque=false;isOpaque=false;border=null
+        horizontalScrollBarPolicy=HORIZONTAL_SCROLLBAR_NEVER
+        verticalScrollBarPolicy=VERTICAL_SCROLLBAR_AS_NEEDED
+        preferredSize=Dimension(300,80);minimumSize=Dimension(0,40);maximumSize=Dimension(Int.MAX_VALUE,160)
+        alignmentX=Component.LEFT_ALIGNMENT
+    }
+    override fun setForeground(value:Color?) {super.setForeground(value);if(viewport?.view is JTextArea)(viewport.view as JTextArea).foreground=value}
+}
+
+class DesktopSeekFeedback:JLabel() {
+    var target=0L;private set
+    private var expires=0L
+    init {font=Theme.font(14);foreground=Theme.accent;isVisible=false}
+    fun show(position:Long,duration:Long,delta:Long,now:Long) {target=position;text=io.github.huyatv.firetv.core.SeekGesture.feedback(position,duration,delta);expires=now+1200;isVisible=true}
+    fun released(now:Long) {expires=now+1200}
+    fun tick(now:Long,held:Boolean) {if(!held && now>=expires)isVisible=false}
+}
+
+internal fun playerArrowTarget(component:Component?):Boolean = component is Canvas || component is NativePlayer

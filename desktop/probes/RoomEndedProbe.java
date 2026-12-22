@@ -35,14 +35,14 @@ public class RoomEndedProbe {
             }catch(Exception e){throw new RuntimeException(e);}});
             Thread.sleep(2200);
             SwingUtilities.invokeAndWait(()->{try {
-                String prompt=((JLabel)field(p[0],"message")).getText();
+                String prompt=((DesktopMessage)field(p[0],"message")).getText();
                 if(requests.get()!=1 || !(paid?prompt.contains("观赛卡"):prompt.contains("直播已结束")) || (paid && prompt.contains("直播已结束")))throw new AssertionError("Ended LIVE must check profile and stop cached reopen; requests="+requests+" prompt="+prompt);
                 var component=(uk.co.caprica.vlcj.player.component.EmbeddedMediaPlayerComponent)field(p[0],"component");
                 if(component.mediaPlayer().status().isPlaying())throw new AssertionError("Native playback continued after confirmed OFF");
                 if(field(p[0],"recoveryTimer")!=null)throw new AssertionError("Recovery timer survived confirmed OFF");
                 call(p[0],"recover",new Class[]{String.class,boolean.class,boolean.class,boolean.class,boolean.class},"late error",false,false,false,false);
                 call(p[0],"switchSource",new Class[]{StreamVariant.class},stream);
-                if(!((JLabel)field(p[0],"message")).getText().equals(prompt))throw new AssertionError("Late error or quality selection cleared terminal prompt");
+                if(!((DesktopMessage)field(p[0],"message")).getText().equals(prompt))throw new AssertionError("Late error or quality selection cleared terminal prompt");
                 System.out.println("ROOM_ENDED_NATIVE mode="+(args.length>2?args[2]:"cached")+" profile_only=true cached_reopen_blocked=true late_recovery_blocked=true manual_quality_blocked=true");
             }catch(Exception e){throw new RuntimeException(e);}});
         } finally {SwingUtilities.invokeAndWait(()->{if(p[0]!=null)p[0].close();frame.dispose();});worker.shutdownNow();}
