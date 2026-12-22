@@ -16,7 +16,8 @@ data class RoomPresentation(val id:String,val name:String,val title:String,val c
                 host=="msstatic.com" || host.endsWith(".msstatic.com") || host=="huya.com" || host.endsWith(".huya.com")
             }.orEmpty()
             return RoomPresentation(id,name,HuyaParser.text(live,"introduction").ifBlank { HuyaParser.text(live,"roomName") },cover,
-                when(HuyaParser.text(data,"liveStatus").uppercase()) { "ON","LIVE"->"直播中"; "REPLAY"->"轮播中";else->"未开播" })
+                if(io.github.huyatv.firetv.core.RoomAvailability.requiresViewingPass(data))"付费直播"
+                else when(HuyaParser.text(data,"liveStatus").uppercase()) { "ON","LIVE"->"直播中"; "REPLAY"->"轮播中";else->"未开播" })
         }
     }
 }

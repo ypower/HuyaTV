@@ -16,6 +16,42 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[28])
 class PlayerStartupRecoveryTest {
+    @Test fun paidRoomBackgroundRefreshStopsWithAccessMessageBeforeOfflineFallback()=withPlayer(ContentKind.LIVE,13_000) { activity ->
+        var requests=0
+        set(activity,"repository",io.github.huyatv.firetv.data.HuyaRepository({url ->
+            requests++; assertTrue("Access classification must only request room profile",url.contains("profileRoom"))
+            paidProfile
+        }) {throw AssertionError("Paid rooms must not request playback credentials")})
+        PlayerActivity::class.java.getDeclaredMethod("renewLiveUrl").apply {isAccessible=true}.invoke(activity)
+        (field(activity,"future") as java.util.concurrent.Future<*>).get(10,java.util.concurrent.TimeUnit.SECONDS)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(1,requests)
+        assertEquals(Player.STATE_IDLE,(field(activity,"engine") as PlaybackEngine).player.playbackState)
+        val status=activity.findViewById<android.widget.TextView>(R.id.playback_status).text.toString()
+        assertTrue(status,status.contains("观赛卡"))
+        assertFalse(status,status.contains("直播已结束"))
+        assertTrue(field(activity,"terminalRoom") as Boolean)
+        state(activity,Player.STATE_READY); state(activity,Player.STATE_ENDED); tick(activity)
+        assertEquals(1,requests)
+        assertFalse(field(activity,"recoveryPending") as Boolean)
+        assertEquals(status,activity.findViewById<android.widget.TextView>(R.id.playback_status).text.toString())
+    }
+    @Test fun automaticSwitchStopsPaidRoomBeforeOpeningAlternate()=withPlayer(ContentKind.LIVE,13_000) { activity ->
+        var requests=0
+        set(activity,"repository",io.github.huyatv.firetv.data.HuyaRepository({url ->
+            requests++; assertTrue(url.contains("profileRoom")); paidProfile
+        }) {throw AssertionError("Paid rooms must not request playback credentials")})
+        val alternate=(field(activity,"info") as RoomInfo).streams.last()
+        PlayerActivity::class.java.getDeclaredMethod("startCheckedSource",StreamVariant::class.java,Long::class.javaPrimitiveType).apply {isAccessible=true}.invoke(activity,alternate,0L)
+        (field(activity,"future") as java.util.concurrent.Future<*>).get(10,java.util.concurrent.TimeUnit.SECONDS)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(1,requests)
+        assertEquals("a",(field(activity,"current") as StreamVariant).id)
+        assertNull((field(activity,"engine") as PlaybackEngine).player.currentMediaItem)
+        assertTrue(field(activity,"terminalRoom") as Boolean)
+        assertTrue(activity.findViewById<android.widget.TextView>(R.id.playback_status).text.toString().contains("观赛卡"))
+    }
+    private val paidProfile="""{"status":200,"data":{"liveStatus":"OFF","realLiveStatus":"ON","isRoomPay":true,"profileInfo":{"nick":"test","uid":"42"},"liveData":{"isRoomPay":1,"roomPay":{"isRoomPay":1}}}}"""
     @Test fun backgroundRefreshStopsConfirmedOfflineRoom()=withPlayer(ContentKind.LIVE,13_000) { activity ->
         set(activity,"input","1")
         set(activity,"repository",io.github.huyatv.firetv.data.HuyaRepository({"""{"status":200,"data":{"liveStatus":"OFF","profileInfo":{"nick":"test","uid":"42"},"liveData":{}}}"""}))

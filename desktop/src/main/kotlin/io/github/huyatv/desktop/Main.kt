@@ -212,7 +212,7 @@ class DesktopApp @JvmOverloads constructor(private val store:FavoritesStore,priv
     private fun metadata(id:String):RoomBookmark {
         val raw=metadataSession.get("https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid=$id")
         val room=RoomPresentation.parse(id,raw)
-        return RoomBookmark(id,room.name,room.title,room.cover,when(room.state){"直播中"->"LIVE";"轮播中"->"LOOP";else->"OFF"})
+        return RoomBookmark(id,room.name,room.title,room.cover,when(room.state){"付费直播"->"PAID";"直播中"->"LIVE";"轮播中"->"LOOP";else->"OFF"})
     }
     private fun fetchImage(url:String):BufferedImage? {
         if(url.isBlank()) return null
@@ -229,7 +229,7 @@ class DesktopApp @JvmOverloads constructor(private val store:FavoritesStore,priv
         listOf("29385237","485503","660000").forEach { id -> if(store.rooms().none { it.id==id }) store.upsert(RoomBookmark(id)) }
         store.rooms().forEach { old -> runCatching { metadata(old.id) }.onSuccess { store.upsert(it); fetchImage(it.cover) } }
     }
-    private fun kindLabel(kind:String)=when(kind) { "LIVE" -> "● 直播中"; "LOOP" -> "轮播"; "VOD" -> "历史回放";"OFF"->"未开播"; else -> "房间" }
+    private fun kindLabel(kind:String)=when(kind) { "PAID" -> "付费直播"; "LIVE" -> "● 直播中"; "LOOP" -> "轮播"; "VOD" -> "历史回放";"OFF"->"未开播"; else -> "房间" }
     private fun scroll(body:JPanel)=JScrollPane(body).apply { border=null; viewport.background=Theme.bg; horizontalScrollBarPolicy=ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER; verticalScrollBar.unitIncrement=24 }
     private fun refresh() { root.revalidate(); root.repaint() }
     private fun error(e:Throwable) { status.text=e.message ?: "加载失败，请重试"; status.foreground=Theme.error }

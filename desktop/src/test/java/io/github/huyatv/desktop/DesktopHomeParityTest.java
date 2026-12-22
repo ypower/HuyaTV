@@ -8,6 +8,16 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class DesktopHomeParityTest {
+    @Test public void paidBookmarkShowsPaidBadgeRatherThanOffline() throws Exception {
+        Path state=Files.createTempDirectory("huya-paid-parity");System.setProperty("huyatv.stateDir",state.toString());
+        SwingUtilities.invokeAndWait(()->{
+            FavoritesStore store=new FavoritesStore(state.resolve("rooms.json"),false);
+            store.upsert(new RoomBookmark("154825","主播昵称","赛事","","PAID"));
+            DesktopApp app=new DesktopApp(store,true);
+            try {app.home();assertEquals("付费直播",card(app.getRoot()).getBadge());assertEquals("主播昵称",card(app.getRoot()).getHeading());}
+            finally {app.close();}
+        });
+    }
     @Test public void aFavoritesStatusUpdateDoesNotCancelAnOpeningRoom() throws Exception {
         Path state=Files.createTempDirectory("huya-navigation-parity");System.setProperty("huyatv.stateDir",state.toString());
         var entered=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);DesktopApp[] app=new DesktopApp[1];

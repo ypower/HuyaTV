@@ -17,6 +17,7 @@ kotlin {
     }
     sourceSets.test {
         kotlin.srcDirs("src/test/kotlin", "../app/src/test/java")
+        resources.srcDir("../app/src/test/resources")
         kotlin.include("io/github/huyatv/desktop/**", "io/github/huyatv/firetv/core/**", "io/github/huyatv/firetv/RoomPresentationTest.kt")
     }
 }

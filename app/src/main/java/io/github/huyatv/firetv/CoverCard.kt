@@ -32,7 +32,7 @@ class CoverCard(context:Context,title:String,detail:String,action:()->Unit):Line
     private fun frame(focused:Boolean)=GradientDrawable().apply {setColor(if(focused)0xff22324b.toInt()else 0xff131f32.toInt());cornerRadius=d(14).toFloat();setStroke(d(3),if(focused)0xffffb454.toInt()else Color.TRANSPARENT)}
     fun update(title:String,detail:String,state:String="") {
         heading.text=title;subtitle.text=detail;badge.text=state;badge.visibility=if(state.isBlank())View.GONE else View.VISIBLE
-        badge.background=TvUi.rounded(context,when(state){"直播中"->0xec10654f.toInt();"轮播中"->0xec6c4922.toInt();else->0xec152438.toInt()})
+        badge.background=TvUi.rounded(context,when(state){"直播中"->0xec10654f.toInt();"轮播中"->0xec6c4922.toInt();"付费直播"->0xec7b4520.toInt();else->0xec152438.toInt()})
         contentDescription="$title，$detail，$state"
     }
 }

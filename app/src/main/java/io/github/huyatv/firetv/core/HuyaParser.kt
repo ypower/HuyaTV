@@ -30,6 +30,7 @@ object HuyaParser {
     fun parseProfile(roomId:String,json:String):RoomInfo {
         val data=profileData(json); val live=obj(data["liveData"]); val profile=obj(data["profileInfo"])
         val state=text(data,"liveStatus").uppercase()
+        if(RoomAvailability.requiresViewingPass(data)) throw RoomUnavailableException(RoomUnavailableReason.ACCESS_REQUIRED,"该场次需要观赛卡或付费观看权限，请使用虎牙官方客户端观看。")
         if(state=="OFF") throw RoomUnavailableException(RoomUnavailableReason.OFFLINE,"直播已结束或尚未开播，可返回查看历史回放")
         check(state in listOf("ON","LIVE","REPLAY")) { "暂时无法确认房间状态，请稍后重试" }
         val hls=text(live,"hlsUrl").ifBlank { text(live,"hls") }
