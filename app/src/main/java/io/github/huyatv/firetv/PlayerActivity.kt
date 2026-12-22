@@ -61,7 +61,7 @@ class PlayerActivity:Activity() {
         set(value) {
             coordinator.playIntentChanged(value,SystemClock.elapsedRealtime())
             if(!value) readySince=0
-            if(value && pausedEndpointEnded && foreground) {
+            if(value && pausedEndpointEnded && foreground && !terminalRoom) {
                 pausedEndpointEnded=false
                 loadMetadata(refresh=true,forceSync=true)
             }
@@ -78,6 +78,7 @@ class PlayerActivity:Activity() {
     private var lastSaved=0L
     private var recoveryTicket=0
     private var recoveryPending=false
+    private var terminalRoom=false
     private val retries:Int get()=coordinator.recoveryAttempts
     private var refreshingToken=false
     private var lastAuthRefresh=-60_000L
@@ -179,6 +180,7 @@ class PlayerActivity:Activity() {
     }
     override fun onStart() {
         super.onStart(); foreground=true
+        if(terminalRoom) return
         danmaku.resume(input.takeIf {validated && !isVideo})
         if(validated) {
             coordinator.resetRecovery(); liveReconnect.reset(); failed.clear()
@@ -200,6 +202,9 @@ class PlayerActivity:Activity() {
                 if(token!=generation || !foreground || isDestroyed) return@runOnUiThread
                 loading=false
                 result.fold(onSuccess={ fresh ->
+                    if(terminalRoom) handler.postDelayed(tick,1000)
+                    terminalRoom=false
+                    danmaku.resume(input.takeIf {validated && !isVideo})
                     if(previous!=null && engine!=null && !forceSync) rememberPosition()
                     info=fresh
                     if(!isVideo) store.updateSavedName(input,fresh.nickname.ifBlank { fresh.title })
@@ -211,13 +216,13 @@ class PlayerActivity:Activity() {
                     if(!refresh || programmeChanged) { failed.clear(); liveReconnect.reset(); coordinator.resetRecovery() }
                     diagnostics.record("loaded kind=${fresh.kind} room=${fresh.id} video=${fresh.videoId} variants=${fresh.streams.size}")
                     startSource(chosen,position)
-                },onFailure={ error -> diagnostics.record("metadata: ${error.message}"); showError(error.message ?: "取流失败，请重试") })
+                },onFailure={ error -> diagnostics.record("metadata: ${error.message}"); if(error is RoomUnavailableException) stopUnavailable(error) else showError(error.message ?: "取流失败，请重试") })
             }
         }
     }
     private fun startSource(source:StreamVariant,startMs:Long) {
         val room=info ?: return
-        if(!foreground) return
+        if(!foreground || terminalRoom) return
         pausedEndpointEnded=false
         val target=coordinator.target(source,room.kind,startMs)
         recoveryTicket++; recoveryPending=false; refreshingToken=false; current=source; position=target.positionMs
@@ -239,7 +244,7 @@ class PlayerActivity:Activity() {
         videoView.showController()
     }
     private fun onPlayerState(state:Int) {
-        if(!foreground) return
+        if(!foreground || terminalRoom) return
         coordinator.phaseChanged(when(state) { Player.STATE_BUFFERING->PlaybackPhase.BUFFERING; Player.STATE_READY->PlaybackPhase.READY; Player.STATE_ENDED->PlaybackPhase.ENDED; else->PlaybackPhase.IDLE },SystemClock.elapsedRealtime())
         when(state) {
             Player.STATE_BUFFERING -> { readySince=0; if(!loading && !recoveryPending) showMessage("正在缓冲…") }
@@ -266,10 +271,10 @@ class PlayerActivity:Activity() {
     private fun rememberPosition() {
         engine?.let { position=if(info?.kind==ContentKind.LIVE) 0 else it.player.currentPosition.coerceAtLeast(0) }
     }
-    private fun switchSource(source:StreamVariant) { rememberPosition(); future?.cancel(true); session.cancelRequests(); generation++; loading=false; failed.clear(); coordinator.resetRecovery(); liveReconnect.reset(); startSource(source,position.coerceAtLeast(0)) }
+    private fun switchSource(source:StreamVariant) { if(terminalRoom) return; rememberPosition(); future?.cancel(true); session.cancelRequests(); generation++; loading=false; failed.clear(); coordinator.resetRecovery(); liveReconnect.reset(); startSource(source,position.coerceAtLeast(0)) }
     private fun recover(reason:String,forceRefresh:Boolean=false,forceSync:Boolean=false,preferLower:Boolean=false,cachedCurrent:Boolean=false) {
         val playback=engine ?: return; val room=info ?: return; val source=current ?: return
-        if(!foreground || loading || recoveryPending) return
+        if(!foreground || terminalRoom || loading || recoveryPending) return
         rememberPosition(); if(!cachedCurrent) failed.add(source.id)
         if(!coordinator.beginRecovery()) { showError("多次尝试后仍无法播放。请查看诊断信息，检查网络后重试。"); return }
         val target=if(cachedCurrent) source else if(forceRefresh) null else RecoveryPolicy.next(room.streams,source,failed,automatic,room.kind,position,playIntent,preferLower)?.stream
@@ -278,19 +283,39 @@ class PlayerActivity:Activity() {
         diagnostics.record("recover $retries: $reason; next=${target?.id ?: "refresh"}")
         showMessage("$reason\n正在${if(target!=null) "更换清晰度或线路" else "刷新播放地址"}（$retries/8）…")
         handler.postDelayed({
-            if(!foreground || ticket!=recoveryTicket) return@postDelayed
+            if(!foreground || terminalRoom || ticket!=recoveryTicket) return@postDelayed
             recoveryPending=false
             rememberPosition()
             if(target!=null) {
-                startSource(target,position)
+                startCheckedSource(target,position)
             } else {
                 loadMetadata(refresh=true,forceSync=forceSync)
             }
         },delay)
     }
+    private fun startCheckedSource(target:StreamVariant,startMs:Long) {
+        if(!foreground || terminalRoom || loading || recoveryPending) return
+        if(info?.kind!=ContentKind.LIVE) { startSource(target,startMs); return }
+        recoveryPending=true
+        val token=generation; val ticket=++recoveryTicket
+        future=executor.submit {
+            val result=runCatching { repository.checkRoomAvailable(input) }
+            runOnUiThread {
+                if(!foreground || terminalRoom || token!=generation || ticket!=recoveryTicket) return@runOnUiThread
+                recoveryPending=false
+                result.fold(onSuccess={ fresh ->
+                    if(fresh.kind!=ContentKind.LIVE) loadMetadata(refresh=true,forceSync=true)
+                    else startSource(target,startMs)
+                },onFailure={ error ->
+                    if(error is RoomUnavailableException) stopUnavailable(error)
+                    else { diagnostics.record("room availability: "+error.message); startSource(target,startMs) }
+                })
+            }
+        }
+    }
     private fun renewLiveUrl() {
         val before=current ?: return
-        if(refreshingToken || loading || !foreground) return
+        if(refreshingToken || loading || !foreground || terminalRoom) return
         refreshingToken=true; lastAuthRefresh=SystemClock.elapsedRealtime(); val token=generation
         future=executor.submit {
             val result=runCatching { repository.loadPlaybackRoom(input) }
@@ -308,13 +333,13 @@ class PlayerActivity:Activity() {
                         // and due refresh deadline; the tick retries after the existing 15-second gate.
                         diagnostics.record("native credential refresh unavailable; retaining active connection")
                     } else { rememberPosition(); loadMetadata(refresh=true,forceSync=true) }
-                },onFailure={ diagnostics.record("background URL refresh: ${it.message}") })
+                },onFailure={ if(it is RoomUnavailableException) stopUnavailable(it) else diagnostics.record("background URL refresh: ${it.message}") })
             }
         }
     }
     private val tick=object:Runnable {
         override fun run() {
-            if(!foreground) return
+            if(!foreground || terminalRoom) return
             val playback=engine; val room=info; val source=current; val now=SystemClock.elapsedRealtime()
             danmaku.setPlaying(playback?.player?.isPlaying==true)
             if(playback!=null && room!=null && source!=null) {
@@ -328,7 +353,7 @@ class PlayerActivity:Activity() {
                     else if(bufferStart!=null && now-bufferStart>12_000) recover("缓冲时间较长",preferLower=true)
                     else if(playback.player.isPlaying) {
                         val next=AdaptivePolicy.decide(room.streams,source,playback.sample(),lastSwitch,automatic,failed)
-                        if(next!=null) { rememberPosition(); startSource(next,position) }
+                        if(next!=null) { rememberPosition(); startCheckedSource(next,position) }
                     }
                 }
                 if(room.kind==ContentKind.LIVE && !loading && !recoveryPending && now-lastAuthRefresh>15_000 && HuyaSigner.needsRefresh(source,System.currentTimeMillis())) renewLiveUrl()
@@ -367,6 +392,12 @@ class PlayerActivity:Activity() {
         retryButton.visibility=if(fatal) View.VISIBLE else View.GONE; messagePanel.visibility=View.VISIBLE
         if(fatal) { showChrome(); retryButton.requestFocus() }
         else if(chromeVisible) { showChrome() }
+    }
+    private fun stopUnavailable(error:RoomUnavailableException) {
+        terminalRoom=true; generation++; recoveryTicket++; recoveryPending=false; refreshingToken=false
+        future?.cancel(true); session.cancelRequests(); handler.removeCallbacksAndMessages(null)
+        danmaku.pause()
+        showError(error.message ?: "房间暂不可播放")
     }
     private fun showError(text:String) { loading=false; recoveryTicket++; recoveryPending=false; engine?.player?.stop();danmaku.setPlaying(false);showMessage(text,true) }
     override fun onKeyDown(keyCode:Int,event:KeyEvent):Boolean {

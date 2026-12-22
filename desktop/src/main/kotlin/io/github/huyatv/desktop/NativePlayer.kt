@@ -57,6 +57,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
     private var recovering=false
     private var refreshing=false
     private var terminalError=false
+    private var availabilityTerminal=false
     private var ended=false
     private var pendingPosition=0L
     private val seekAcknowledgement=DesktopSeekAcknowledgement()
@@ -148,7 +149,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         frame.addWindowListener(windowListener)
         component.mediaPlayer().events().addMediaPlayerEventListener(object:MediaPlayerEventAdapter() {
             override fun playing(mediaPlayer:MediaPlayer)=onUi {
-                if(recovering)return@onUi
+                if(recovering || availabilityTerminal)return@onUi
                 cache=100f
                 if(room.kind!=ContentKind.LIVE || hasOutput) {
                     coordinator.phaseChanged(PlaybackPhase.READY,now())
@@ -162,14 +163,16 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
                 message(if(room.kind==ContentKind.LIVE && !hasOutput)"正在等待直播首帧…" else "正在播放 · ${if(automatic)"自动" else "手动"} · ${QualityOptions.display(current)} · ${current.cdn}/${current.protocol.uppercase()}")
             }
             override fun buffering(mediaPlayer:MediaPlayer,newCache:Float)=onUi {
+                if(availabilityTerminal)return@onUi
                 cache=newCache
                 // VLC reports HLS segment buffering while media time still advances.
                 // tick() confirms a stall from playback progress before recovery or adaptation.
                 if(newCache<100f && !mediaPlayer.status().isPlaying)message("正在缓冲 ${newCache.toInt()}% · ${current.label}")
             }
-            override fun paused(mediaPlayer:MediaPlayer)=onUi {applyPendingPosition();readySince=0;pause.text="播放";danmaku.setPlaying(false);message("已暂停");interact()}
+            override fun paused(mediaPlayer:MediaPlayer)=onUi {if(availabilityTerminal)return@onUi;applyPendingPosition();readySince=0;pause.text="播放";danmaku.setPlaying(false);message("已暂停");interact()}
             override fun error(mediaPlayer:MediaPlayer)=onUi {recover("播放源连接失败")}
             override fun finished(mediaPlayer:MediaPlayer)=onUi {
+                if(availabilityTerminal)return@onUi
                 danmaku.setPlaying(false)
                 if(coordinator.afterEnd(room.kind)==EndAction.FINISHED) {
                     ended=true;savePosition(0,0);coordinator.phaseChanged(PlaybackPhase.ENDED,now());coordinator.playIntentChanged(false,now())
@@ -202,6 +205,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
     }
     private fun chatRoom()=room.id.takeIf {room.kind!=ContentKind.VOD}
     private fun resumeDanmakuIfForeground() {
+        if(availabilityTerminal)return
         if(frame.extendedState and Frame.ICONIFIED==0)danmaku.resume(chatRoom())else danmaku.pause()
     }
     private fun videoKey()=room.videoId.ifBlank {room.id}
@@ -215,6 +219,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         generation++;future?.cancel(true);future=null;recoveryTimer?.stop();recoveryTimer=null;recovering=false;refreshing=false
     }
     private fun switchSource(stream:StreamVariant) {
+        if(availabilityTerminal)return
         val previous=position();cancelPending();probes.reset();liveReconnect.reset();failed.clear();coordinator.resetRecovery();open(stream,previous)
     }
     private fun open(stream:StreamVariant,position:Long) {
@@ -250,6 +255,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         if(seekAcknowledgement.timedOut)diagnostics.record("seek acknowledgement timed out; native position=$actual")
     }
     private fun togglePause() {
+        if(availabilityTerminal) {coordinator.playIntentChanged(true,now());retry();return}
         val wantsPlay=!coordinator.playWhenReady;coordinator.playIntentChanged(wantsPlay,now())
         probes.reset();readySince=0;progress.reset(now(),position())
         if(wantsPlay && pausedEndpointEnded) {
@@ -324,12 +330,13 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         savePosition(target,length);interact()
     }
     private fun retry() {
+        availabilityTerminal=false
         val previous=if(ended)0 else position();cancelPending();probes.reset();liveReconnect.reset();failed.clear();coordinator.resetRecovery()
         if(ended)coordinator.playIntentChanged(true,now())
         pendingPosition=previous;refreshSource(false)
     }
     private fun recover(reason:String,preferLower:Boolean=false,forceRefresh:Boolean=false,contentChanged:Boolean=false,cachedCurrent:Boolean=false) {
-        if(recovering || closed)return
+        if(recovering || closed || availabilityTerminal)return
         probes.trouble(now())
         diagnostics.record("$reason; ${current.cdn}/${current.protocol}/${current.label}")
         if(!coordinator.playWhenReady) {showError("$reason · 点击重新连接重试");return}
@@ -345,12 +352,45 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
             recoveryTimer?.stop();recoveryTimer=null
             if(!closed && token==generation) {
                 recovering=false
-                if(target!=null)open(target.stream,position()) else refreshSource(contentChanged)
+                if(target!=null && room.kind==ContentKind.LIVE)checkRecoveryAvailability(target)
+                else if(target!=null)open(target.stream,position()) else refreshSource(contentChanged)
             }
         }.apply {isRepeats=false;start()}
     }
+    private fun stopUnavailable(error:RoomUnavailableException) {
+        cancelPending();availabilityTerminal=true
+        component.mediaPlayer().controls().stop();danmaku.setPlaying(false);danmaku.pause()
+        showError("${error.message ?: "直播已结束"} · 点击重新连接重试")
+        pause.text="重新连接"
+    }
+    private fun openAutomatic(stream:StreamVariant) {
+        if(availabilityTerminal || closed)return
+        if(room.kind==ContentKind.LIVE)checkRecoveryAvailability(RecoveryTarget(stream,position(),coordinator.playWhenReady))
+        else open(stream,position())
+    }
+    private fun checkRecoveryAvailability(target:RecoveryTarget) {
+        recovering=true
+        val token=generation;val oldRoom=room
+        future=executor.submit {
+            val result=runCatching {repository.checkRoomAvailable(oldRoom.id)}
+            onUi {
+                if(token!=generation || closed || availabilityTerminal)return@onUi
+                recovering=false
+                result.fold(onSuccess={available->
+                    if(available.kind!=oldRoom.kind)refreshSource(true)
+                    else open(target.stream,position())
+                },onFailure={error->
+                    if(error is RoomUnavailableException)stopUnavailable(error)
+                    else {
+                        diagnostics.record("availability: ${error.message}")
+                        open(target.stream,position())
+                    }
+                })
+            }
+        }
+    }
     private fun refreshSource(contentChanged:Boolean,background:Boolean=false) {
-        if(recovering || refreshing || closed)return
+        if(recovering || refreshing || closed || availabilityTerminal)return
         refreshing=true;lastAuthRefresh=now()
         val token=generation;val before=current;val oldRoom=room
         if(!background) {recovering=true;danmaku.setPlaying(false);message("正在刷新播放地址…")}
@@ -383,7 +423,8 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
                     }
                 },onFailure={error->
                     diagnostics.record("metadata: ${error.message}")
-                    if(!background)showError("${error.message ?: "取流失败"} · 点击重新连接重试")
+                    if(error is RoomUnavailableException)stopUnavailable(error)
+                    else if(!background)showError("${error.message ?: "取流失败"} · 点击重新连接重试")
                 })
             }
         }
@@ -438,18 +479,18 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
             if(rollback!=null) {
                 diagnostics.record("stable-playback probe stalled; restoring previous quality")
                 failed.add(current.id)
-                open(QualityOptions.onLine(room.streams,rollback,current.cdn,current.protocol),position())
+                openAutomatic(QualityOptions.onLine(room.streams,rollback,current.cdn,current.protocol))
             } else if(coordinator.frequentStalls(now,opened))recover("短时间内多次缓冲",preferLower=true)
             else if(since!=null && now-since>12_000 && now-opened>12_000)recover("缓冲时间较长",preferLower=true)
             else if(automatic && since!=null && now-opened>10_000) {
                 AdaptivePolicy.decide(room.streams,current,PlaybackSample(now,0,0,true,room.kind==ContentKind.LIVE),opened,true,failed)?.let {next->
-                    probes.trouble(now);diagnostics.record("automatic downshift after input/buffering sample");open(next,position())
+                    probes.trouble(now);diagnostics.record("automatic downshift after input/buffering sample");openAutomatic(next)
                 }
             } else if(media.status().isPlaying) {
                 // VLC exposes consumed media rate, not spare capacity; it cannot authorize a speculative upgrade.
                 probes.candidate(room.streams,current,automatic,false,now,opened,readySince,failed)?.let {next->
                     diagnostics.record("stable-playback probe ${current.label} -> ${next.label}; no capacity estimate")
-                    probes.begin(current);open(next,position())
+                    probes.begin(current);openAutomatic(next)
                 }
             }
             if(room.kind==ContentKind.LIVE && now-lastAuthRefresh>15_000 && HuyaSigner.needsRefresh(current,System.currentTimeMillis()))refreshSource(false,background=true)

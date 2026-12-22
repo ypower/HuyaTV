@@ -3,6 +3,10 @@ import io.github.huyatv.firetv.core.*
 
 class HuyaRepository(private val fetchText:(String)->String,private val playbackToken:(String)->HuyaPlaybackTokenLease) {
     constructor(fetchText:(String)->String):this(fetchText,HuyaPlaybackTokenClient()::fetch)
+    fun checkRoomAvailable(input:String):RoomInfo {
+        val id=Inputs.room(input)
+        return HuyaParser.parseProfile(id,profile(id))
+    }
     fun loadPlaybackRoom(input:String):RoomInfo {
         val room=loadRoom(input)
         if(room.kind!=ContentKind.LIVE) return room

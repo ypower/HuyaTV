@@ -16,6 +16,58 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[28])
 class PlayerStartupRecoveryTest {
+    @Test fun backgroundRefreshStopsConfirmedOfflineRoom()=withPlayer(ContentKind.LIVE,13_000) { activity ->
+        set(activity,"input","1")
+        set(activity,"repository",io.github.huyatv.firetv.data.HuyaRepository({"""{"status":200,"data":{"liveStatus":"OFF","profileInfo":{"nick":"test","uid":"42"},"liveData":{}}}"""}))
+        PlayerActivity::class.java.getDeclaredMethod("renewLiveUrl").apply {isAccessible=true}.invoke(activity)
+        (field(activity,"future") as java.util.concurrent.Future<*>).get(10,java.util.concurrent.TimeUnit.SECONDS)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(Player.STATE_IDLE,(field(activity,"engine") as PlaybackEngine).player.playbackState)
+        assertTrue(activity.findViewById<android.widget.TextView>(R.id.playback_status).text.toString(),activity.findViewById<android.widget.TextView>(R.id.playback_status).text.toString().contains("直播已结束"))
+        state(activity,Player.STATE_READY); state(activity,Player.STATE_ENDED); tick(activity)
+        assertFalse(field(activity,"recoveryPending") as Boolean)
+    }
+    @Test fun cachedRecoveryChecksProfileAndStopsOfflineBeforeOpening()=withPlayer(ContentKind.LIVE,13_000) { activity ->
+        var requests=0
+        set(activity,"repository",io.github.huyatv.firetv.data.HuyaRepository({url ->
+            requests++; assertTrue(url.contains("profileRoom"))
+            """{"status":200,"data":{"liveStatus":"OFF","profileInfo":{"nick":"test","uid":"42"},"liveData":{}}}"""
+        }))
+        state(activity,Player.STATE_ENDED)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
+        (field(activity,"future") as java.util.concurrent.Future<*>).get(10,java.util.concurrent.TimeUnit.SECONDS)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(1,requests)
+        assertNull((field(activity,"engine") as PlaybackEngine).player.currentMediaItem)
+        assertTrue(field(activity,"terminalRoom") as Boolean)
+        state(activity,Player.STATE_READY); state(activity,Player.STATE_ENDED); tick(activity)
+        assertFalse(field(activity,"recoveryPending") as Boolean)
+    }
+    @Test fun unavailableProfileNetworkKeepsCachedRecoveryBounded()=withPlayer(ContentKind.LIVE,13_000) { activity ->
+        set(activity,"repository",io.github.huyatv.firetv.data.HuyaRepository({throw java.io.IOException("network")}))
+        state(activity,Player.STATE_ENDED)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
+        (field(activity,"future") as java.util.concurrent.Future<*>).get(10,java.util.concurrent.TimeUnit.SECONDS)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("1:a",(field(activity,"engine") as PlaybackEngine).player.currentMediaItem!!.mediaId)
+        assertFalse(field(activity,"terminalRoom") as Boolean)
+        assertEquals(1,(field(activity,"coordinator") as PlaybackCoordinator).recoveryAttempts)
+    }
+    @Test fun automaticSwitchChecksOfflineProfileBeforeOpeningAlternate()=withPlayer(ContentKind.LIVE,13_000) { activity ->
+        var requests=0
+        set(activity,"repository",io.github.huyatv.firetv.data.HuyaRepository({url ->
+            requests++; assertTrue(url.contains("profileRoom"))
+            """{"status":200,"data":{"liveStatus":"OFF","profileInfo":{"nick":"test","uid":"42"},"liveData":{}}}"""
+        }))
+        val alternate=(field(activity,"info") as RoomInfo).streams.last()
+        PlayerActivity::class.java.getDeclaredMethod("startCheckedSource",StreamVariant::class.java,Long::class.javaPrimitiveType).apply {isAccessible=true}.invoke(activity,alternate,0L)
+        (field(activity,"future") as java.util.concurrent.Future<*>).get(10,java.util.concurrent.TimeUnit.SECONDS)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(1,requests)
+        assertEquals("a",(field(activity,"current") as StreamVariant).id)
+        assertNull((field(activity,"engine") as PlaybackEngine).player.currentMediaItem)
+        assertTrue(field(activity,"terminalRoom") as Boolean)
+    }
     @Test fun liveWaitsForFirstOutputAtThirteenSeconds()=withPlayer(ContentKind.LIVE,13_000) { activity ->
         tick(activity)
         assertFalse("Initial live keyframe wait must not restart the source",field(activity,"recoveryPending") as Boolean)
@@ -48,6 +100,8 @@ class PlayerStartupRecoveryTest {
         state(activity,Player.STATE_ENDED)
         assertFalse("A cached reconnect has not failed this source",failed(activity).contains("a"))
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
+        (field(activity,"future") as java.util.concurrent.Future<*>).get(10,java.util.concurrent.TimeUnit.SECONDS)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         assertFalse("Cached retry must not start room metadata loading",field(activity,"loading") as Boolean)
         val engine=field(activity,"engine") as PlaybackEngine
         assertEquals("1:a",engine.player.currentMediaItem!!.mediaId)
@@ -131,6 +185,8 @@ class PlayerStartupRecoveryTest {
         val controller=Robolectric.buildActivity(PlayerActivity::class.java,Intent(RuntimeEnvironment.getApplication(),PlayerActivity::class.java)).create()
         val activity=controller.get()
         val engine=PlaybackEngine(activity,{},{},{ wantsPlay->playIntent(activity,wantsPlay) },{})
+        set(activity,"input","1")
+        set(activity,"repository",io.github.huyatv.firetv.data.HuyaRepository({"""{"status":200,"data":{"liveStatus":"ON","profileInfo":{"nick":"test","uid":"42"},"liveData":{}}}"""}))
         val source=StreamVariant("a","https://example.invalid/live.flv","source",1000,protocol="flv")
         set(activity,"foreground",true);set(activity,"validated",true);set(activity,"loading",false);set(activity,"engine",engine)
         set(activity,"info",RoomInfo("1","test","test","1",kind,streams=listOf(source,source.copy(id="b",bitrate=500))))
