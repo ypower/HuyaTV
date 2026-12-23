@@ -34,6 +34,8 @@ class PlayerActivity:Activity() {
     private lateinit var videoView:PlayerView
     private lateinit var toolbar:LinearLayout
     private lateinit var messagePanel:LinearLayout
+    private lateinit var transientIndicator:LinearLayout
+    private lateinit var transientStatus:TextView
     private lateinit var message:TextView
     private lateinit var spinner:ProgressBar
     private lateinit var retryButton:Button
@@ -64,13 +66,21 @@ class PlayerActivity:Activity() {
             handler.postDelayed(this,SeekGesture.REPEAT_MS)
         }
     }
-    private fun cancelSeek() { seekGesture.cancel(); handler.removeCallbacks(heldSeek); seekKey=-1; seekOrigin=null; handler.removeCallbacks(hideSeek); if(::seekFeedback.isInitialized) seekFeedback.visibility=View.GONE }
+    private var seekVolume:Float?=null
+    private var seekReleasedAt=0L
+    private val restoreSeekAudio=Runnable { restoreSeekVolume() }
+    private val readySeekAudio=Runnable { if(engine?.player?.playbackState==Player.STATE_READY) restoreSeekVolume() }
+    private fun muteSeekVolume() { val player=engine?.player ?: return; handler.removeCallbacks(restoreSeekAudio); handler.removeCallbacks(readySeekAudio); seekReleasedAt=0; if(seekVolume==null) seekVolume=player.volume; player.volume=0f }
+    private fun releaseSeekVolume() { if(seekVolume==null) return; seekReleasedAt=SystemClock.elapsedRealtime(); handler.postDelayed(readySeekAudio,250); handler.postDelayed(restoreSeekAudio,5000) }
+    private fun restoreSeekVolume() { handler.removeCallbacks(restoreSeekAudio); handler.removeCallbacks(readySeekAudio); seekVolume?.let { engine?.player?.volume=it }; seekVolume=null; seekReleasedAt=0 }
+    private fun cancelSeek() { restoreSeekVolume(); seekGesture.cancel(); handler.removeCallbacks(heldSeek); seekKey=-1; seekOrigin=null; handler.removeCallbacks(hideSeek); if(::seekFeedback.isInitialized) seekFeedback.visibility=View.GONE }
     private fun applySeek(delta:Long) {
         if(delta==0L) return
         val player=engine?.player ?: return
         if(seekOrigin==null) seekOrigin=player.currentPosition
         val target=SeekGesture.target(player.currentPosition,player.duration,delta)
         coordinator.intentionalSeek(SystemClock.elapsedRealtime())
+        muteSeekVolume()
         player.seekTo(target)
         seekFeedback.text=SeekGesture.feedback(target,player.duration,target-(seekOrigin ?: target))
         seekFeedback.contentDescription=seekFeedback.text
@@ -141,6 +151,11 @@ class PlayerActivity:Activity() {
                         messagePanel.layoutParams=params
                     }
                 }
+                if(::transientIndicator.isInitialized) {
+                    val params=transientIndicator.layoutParams as FrameLayout.LayoutParams
+                    params.width=TvUi.dp(this@PlayerActivity,320).coerceAtMost((w-TvUi.dp(this@PlayerActivity,32)).coerceAtLeast(1))
+                    transientIndicator.layoutParams=params
+                }
                 super.onMeasure(widthMeasureSpec,heightMeasureSpec)
             }
         }.apply { setBackgroundColor(Color.BLACK) }
@@ -162,8 +177,12 @@ class PlayerActivity:Activity() {
         toolbar.addView(TvUi.button(this,"诊断") { showStats=!showStats; stats.visibility=if(showStats) View.VISIBLE else View.GONE; if(showStats) stats.text=engine?.stats(current,automatic) ?: "尚未开始播放" })
         toolbar.addView(TvUi.button(this,"错误信息") { showDiagnostics() })
         root.addView(toolbar,FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
-        messagePanel=TvUi.column(this).apply { gravity=Gravity.CENTER; setPadding(TvUi.dp(this@PlayerActivity,20),TvUi.dp(this@PlayerActivity,20),TvUi.dp(this@PlayerActivity,20),TvUi.dp(this@PlayerActivity,20)); background=TvUi.rounded(this@PlayerActivity,0xe6111a2e.toInt()) }
-        spinner=ProgressBar(this); messagePanel.addView(spinner)
+        messagePanel=TvUi.column(this).apply { visibility=View.GONE; gravity=Gravity.CENTER; setPadding(TvUi.dp(this@PlayerActivity,20),TvUi.dp(this@PlayerActivity,20),TvUi.dp(this@PlayerActivity,20),TvUi.dp(this@PlayerActivity,20)); background=TvUi.rounded(this@PlayerActivity,0xe6111a2e.toInt()) }
+        transientIndicator=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL; isFocusable=false; visibility=View.GONE; setPadding(TvUi.dp(this@PlayerActivity,12),TvUi.dp(this@PlayerActivity,4),TvUi.dp(this@PlayerActivity,12),TvUi.dp(this@PlayerActivity,4)) }
+        spinner=ProgressBar(this); transientIndicator.addView(spinner,LinearLayout.LayoutParams(TvUi.dp(this,28),TvUi.dp(this,28)))
+        transientStatus=TvUi.label(this,"",16f).apply { id=R.id.playback_transient_status; maxLines=1; ellipsize=android.text.TextUtils.TruncateAt.END; setPadding(TvUi.dp(this@PlayerActivity,12),0,0,0) }
+        transientIndicator.addView(transientStatus,LinearLayout.LayoutParams(0,-2,1f))
+        root.addView(transientIndicator,FrameLayout.LayoutParams(TvUi.dp(this,320).coerceAtMost((resources.displayMetrics.widthPixels-TvUi.dp(this,32)).coerceAtLeast(1)),TvUi.dp(this,48),Gravity.BOTTOM or Gravity.LEFT).apply {leftMargin=TvUi.dp(this@PlayerActivity,16);bottomMargin=TvUi.dp(this@PlayerActivity,16)})
         message=TvUi.label(this,"正在准备播放…",20f).apply { id=R.id.playback_status; gravity=Gravity.CENTER }; val messageScroll=ScrollView(this).apply { isFillViewport=false; addView(message) }; messagePanel.addView(messageScroll,LinearLayout.LayoutParams(-1,0,1f))
         retryButton=TvUi.button(this,"重试") {
             coordinator.resetRecovery(); liveReconnect.reset(); failed.clear()
@@ -175,6 +194,7 @@ class PlayerActivity:Activity() {
         stats=TvUi.label(this,"",15f).apply { setPadding(16,10,16,10); setBackgroundColor(0xdd0b1020.toInt()); visibility=View.GONE }
         root.addView(stats,FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.START).apply { leftMargin=TvUi.dp(this@PlayerActivity,16); bottomMargin=TvUi.dp(this@PlayerActivity,110) })
         videoView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
+            if(visibility==View.VISIBLE && !chromeVisible) { videoView.hideController(); return@ControllerVisibilityListener }
             chromeVisible=visibility==View.VISIBLE
             toolbar.visibility=visibility
             stats.visibility=if(chromeVisible && showStats) View.VISIBLE else View.GONE
@@ -207,7 +227,7 @@ class PlayerActivity:Activity() {
         val key=event.keyCode
         val direction=when(key) { KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_MEDIA_REWIND -> -1; KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> 1; else -> 0 }
         if(event.action==KeyEvent.ACTION_UP && key==seekKey) {
-            seekGesture.release(direction); handler.removeCallbacks(heldSeek); seekKey=-1
+            releaseSeekVolume(); seekGesture.release(direction); handler.removeCallbacks(heldSeek); seekKey=-1
             handler.removeCallbacks(hideSeek); handler.postDelayed(hideSeek,1200); return true
         }
         val focus=currentFocus
@@ -254,7 +274,7 @@ class PlayerActivity:Activity() {
         if(!foreground || !validated) return
         loading=true; refreshingToken=false; recoveryPending=false; recoveryTicket++; generation++; val token=generation
         future?.cancel(true); session.cancelRequests()
-        showMessage(if(refresh) "正在刷新线路与播放地址…" else "正在获取虎牙播放信息…")
+        beginLoading(if(refresh) "正在刷新线路与播放地址…" else "正在获取虎牙播放信息…")
         val previous=info; val previousSource=current
         future=executor.submit {
             val result=runCatching { if(isVideo) repository.loadVideo(input) else repository.loadPlaybackRoom(input) }
@@ -297,12 +317,12 @@ class PlayerActivity:Activity() {
             val auth=(status==401 || status==403) && !loading && !recoveryPending && coordinator.allowAuthRefresh(sourceKey)
             if(auth) lastAuthRefresh=SystemClock.elapsedRealtime()
             recover("播放错误 ${error.errorCodeName}",auth)
-        },{ wantsPlay->playIntent=wantsPlay },{ newPosition->position=newPosition; coordinator.intentionalSeek(SystemClock.elapsedRealtime()) }).also { engine=it; videoView.player=it.player }
+        },{ wantsPlay->playIntent=wantsPlay },{ newPosition->position=newPosition; coordinator.intentionalSeek(SystemClock.elapsedRealtime()); if(seekKey==-1) { muteSeekVolume(); releaseSeekVolume() } }).also { engine=it; videoView.player=it.player }
         qualityButton.text="清晰度：${if(automatic) "自动" else source.label}"
-        showMessage("正在播放 ${source.label}…")
+        beginLoading("正在播放 ${source.label}…")
         diagnostics.record("source=${source.cdn}/${source.protocol}/${source.label} position=$startMs")
         playback.open(room,source,target.positionMs,target.playWhenReady)
-        videoView.showController()
+        if(chromeVisible) videoView.showController()
     }
     private fun onPlayerState(state:Int) {
         if(!foreground || terminalRoom) return
@@ -313,7 +333,9 @@ class PlayerActivity:Activity() {
                 startupHasOutput=true
                 if(recoveryPending) { recoveryTicket++; recoveryPending=false; current?.let { failed.remove(it.id) } }
                 readySince=if(playIntent) SystemClock.elapsedRealtime() else 0
-                if(!loading) messagePanel.visibility=View.GONE
+                transientIndicator.visibility=View.GONE
+                if(seekReleasedAt>0 && SystemClock.elapsedRealtime()-seekReleasedAt>=250) restoreSeekVolume()
+                if(!loading && !fatalMessage) messagePanel.visibility=View.GONE
                 danmaku.setPlaying(engine?.player?.isPlaying==true)
             }
             Player.STATE_ENDED -> if(info?.let { coordinator.afterEnd(it.kind) }==EndAction.REFRESH_ROOM) {
@@ -457,13 +479,24 @@ class PlayerActivity:Activity() {
         val lines=info?.streams?.filter {QualityOptions.key(it)==QualityOptions.key(source)}.orEmpty()
         AlertDialog.Builder(this).setTitle("当前清晰度的可用线路").setSingleChoiceItems(lines.map { "${it.cdn} / ${it.protocol.uppercase()}" }.toTypedArray(),lines.indexOfFirst { it.id==source.id }) { dialog,index -> dialog.dismiss(); switchSource(lines[index]) }.setNegativeButton("取消",null).show()
     }
+    private fun beginLoading(text:String) {
+        val wasFatal=fatalMessage
+        fatalMessage=false; messagePanel.visibility=View.GONE
+        if(wasFatal && chromeVisible) showChrome()
+        showMessage(text)
+    }
     private fun showMessage(text:String,fatal:Boolean=false) {
-        if(fatal) cancelSeek()
-        fatalMessage=fatal
-        message.text=text; spinner.visibility=if(fatal) View.GONE else View.VISIBLE
-        retryButton.visibility=if(fatal) View.VISIBLE else View.GONE; messagePanel.visibility=View.VISIBLE
-        if(fatal) { showChrome(); retryButton.requestFocus() }
-        else if(chromeVisible) { showChrome() }
+        if(!fatal && fatalMessage) return
+        if(fatal) {
+            cancelSeek(); fatalMessage=true
+            transientIndicator.visibility=View.GONE
+            message.text=text; retryButton.visibility=View.VISIBLE; messagePanel.visibility=View.VISIBLE
+            showChrome(); retryButton.requestFocus()
+        } else {
+            messagePanel.visibility=View.GONE
+            transientStatus.text=text.substringAfterLast('\n').take(40)
+            transientIndicator.visibility=if(engine?.player?.playbackState==Player.STATE_READY && !loading) View.GONE else View.VISIBLE
+        }
     }
     private fun stopUnavailable(error:RoomUnavailableException) {
         terminalRoom=true; generation++; recoveryTicket++; recoveryPending=false; refreshingToken=false

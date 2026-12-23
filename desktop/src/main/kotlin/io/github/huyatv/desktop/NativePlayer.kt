@@ -34,11 +34,12 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
     private val component:EmbeddedMediaPlayerComponent
     private val top=Theme.panel(BorderLayout(20,0),Theme.surface)
     private val controls=Theme.panel(BorderLayout(0,8),Theme.surface)
-    private val message=DesktopMessage("正在打开播放源…",13,Theme.muted)
+    private val message=DesktopMessage("正在打开播放源…",13,Theme.muted).apply {compact=true}
     private val gesture=SeekGesture()
     private val seekFeedback=DesktopSeekFeedback()
     private var seekOrigin=0L
-    private val repeatTimer=Timer(40) {applySeekDelta(gesture.repeat(now()));seekFeedback.tick(now(),gesture.activeDirection!=0)}
+    private val seekMute=DesktopSeekMute({component.mediaPlayer().audio().isMute},{component.mediaPlayer().audio().setMute(it)})
+    private val repeatTimer=Timer(40) {applySeekDelta(gesture.repeat(now()));seekFeedback.tick(now(),gesture.activeDirection!=0);seekMute.tick(now(),seekAcknowledgement.target==null && component.mediaPlayer().status().state().name in setOf("PLAYING","PAUSED"))}
     private val timing=Theme.label("00:00",13,Theme.muted)
     private val pause=Theme.button("暂停") {togglePause()}
     private val quality=Theme.button("自动清晰度") {qualityMenu()}
@@ -134,7 +135,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         buttons.add(pause);buttons.add(quality);buttons.add(line);buttons.add(danmakuButton)
         buttons.add(Theme.button("重新连接") {retry()})
         val tools=Theme.row(7);tools.background=Theme.surface
-        tools.add(Theme.button("静音 M") {component.mediaPlayer().audio().mute();interact()})
+        tools.add(Theme.button("静音 M") {seekMute.toggle();interact()})
         tools.add(JSlider(0,100,80).apply {
             preferredSize=Dimension(80,35);background=Theme.surface;foreground=Theme.accent;toolTipText="音量"
             addChangeListener {component.mediaPlayer().audio().setVolume(value);interact()}
@@ -182,7 +183,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
                 danmaku.setPlaying(false)
                 if(coordinator.afterEnd(room.kind)==EndAction.FINISHED) {
                     ended=true;savePosition(0,0);coordinator.phaseChanged(PlaybackPhase.ENDED,now());coordinator.playIntentChanged(false,now())
-                    terminalError=true;message("回放已结束 · 点击播放重新开始");pause.text="重新播放";interact()
+                    message("回放已结束 · 点击播放重新开始");terminalError=true;pause.text="重新播放";interact()
                 } else {
                     if(!coordinator.playWhenReady) {pausedEndpointEnded=true;return@onUi}
                     val stableMs=if(hasOutput && readySince>0)now()-readySince else 0
@@ -199,7 +200,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         val initial=if(room.kind==ContentKind.VOD)history.position(videoKey()).takeIf {it>0} ?: room.initialPositionMs else room.initialPositionMs
         open(current,initial);timer.start();repeatTimer.start();SwingUtilities.invokeLater {if(!closed)component.videoSurfaceComponent().requestFocusInWindow()}
     }
-    fun message(text:String) {message.text=text;message.foreground=Theme.muted}
+    fun message(text:String) {if(terminalError)return;message.compact=true;message.text=text;message.foreground=Theme.muted}
     private fun updateDanmakuButton() {
         danmakuButton.text=if(danmaku.enabled)"弹幕：开" else "弹幕：关"
         danmakuButton.toolTipText=danmaku.status
@@ -238,7 +239,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         coordinator.sourceOpened(opened);throughput.reset();progress.reset(opened,pendingPosition);probes.opening();danmaku.setPlaying(false)
         quality.text=if(automatic)"自动 · ${QualityOptions.display(stream)}" else QualityOptions.display(stream)
         line.text="${stream.cdn.ifBlank {"默认线路"}} / ${stream.protocol.uppercase()}"
-        message("正在连接 ${stream.cdn} · ${stream.label}…");interact()
+        message("正在连接 ${stream.cdn} · ${stream.label}…")
         diagnostics.record("source ${room.kind} ${stream.cdn}/${stream.protocol}/${stream.label}; position=$pendingPosition play=${coordinator.playWhenReady}")
         val cacheMs=if(room.kind==ContentKind.LIVE)1500 else 2500
         val opts=mutableListOf(":http-user-agent=${HuyaHttp.playbackUserAgent(stream)}",":http-referrer=https://www.huya.com/",":network-caching=$cacheMs",":live-caching=$cacheMs",":http-reconnect")
@@ -329,6 +330,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
     private fun position()=seekAcknowledgement.target ?: pendingPosition.takeIf {it>0} ?: component.mediaPlayer().status().time().coerceAtLeast(0)
     private fun seekTo(position:Long) {
         if(room.kind==ContentKind.LIVE)return
+        seekMute.begin();if(gesture.activeDirection==0)seekMute.release(now())
         coordinator.intentionalSeek(now());danmaku.setPlaying(false)
         probes.reset();readySince=0
         val length=component.mediaPlayer().status().length()
@@ -440,7 +442,7 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
     }
     private fun showError(text:String) {cancelSeek();
         recovering=false;refreshing=false;terminalError=true;danmaku.setPlaying(false)
-        message(text);message.foreground=Theme.error;diagnostics.record(text);interact()
+        message.text=text;message.compact=false;message.foreground=Theme.error;diagnostics.record(text);interact()
     }
     private fun savePosition(position:Long,length:Long) {
         if(room.kind==ContentKind.VOD)runCatching {history.save(videoKey(),position,length)}.onFailure {diagnostics.record("resume save: ${it.message}")}
@@ -522,16 +524,16 @@ class NativePlayer(private val frame:JFrame,private var room:RoomInfo,private va
         fullscreenButton.text=if(fullscreen)"退出全屏 F11" else "全屏 F11";interact()
     }
     fun key(code:Int) {
-        when(code) {KeyEvent.VK_F11->toggleFullscreen();KeyEvent.VK_SPACE->togglePause();KeyEvent.VK_LEFT->{seekKey(code,true);seekKey(code,false)};KeyEvent.VK_RIGHT->{seekKey(code,true);seekKey(code,false)};KeyEvent.VK_M->component.mediaPlayer().audio().mute()}
+        when(code) {KeyEvent.VK_F11->toggleFullscreen();KeyEvent.VK_SPACE->togglePause();KeyEvent.VK_LEFT->{seekKey(code,true);seekKey(code,false)};KeyEvent.VK_RIGHT->{seekKey(code,true);seekKey(code,false)};KeyEvent.VK_M->seekMute.toggle()}
         interact()
     }
     fun hasSeekKey(code:Int)=gesture.activeDirection==if(code==KeyEvent.VK_LEFT)-1 else 1
-    fun cancelSeek() {gesture.cancel();seekFeedback.isVisible=false}
+    fun cancelSeek() {seekMute.cancel();gesture.cancel();seekFeedback.isVisible=false}
     fun seekKey(code:Int,pressed:Boolean) {
         if(!closed)interact()
         if(closed || room.kind==ContentKind.LIVE || terminalError || availabilityTerminal) {cancelSeek();return}
         val direction=if(code==KeyEvent.VK_LEFT)-1 else 1
-        if(pressed) {if(!seekFeedback.isVisible)seekOrigin=position();applySeekDelta(gesture.press(direction,now()))} else {gesture.release(direction);seekFeedback.released(now())}
+        if(pressed) {if(!seekFeedback.isVisible)seekOrigin=position();applySeekDelta(gesture.press(direction,now()))} else {gesture.release(direction);seekMute.release(now());seekFeedback.released(now())}
     }
     private fun applySeekDelta(delta:Long) {
         if(delta==0L || closed || room.kind==ContentKind.LIVE)return

@@ -114,10 +114,22 @@ class ResponsiveGrid: JPanel(GridLayout(0,3,20,20)) {
 
 /** Plain text status viewport; bounded height leaves controls reachable. */
 class DesktopMessage(initial:String,size:Int=14,color:Color=Theme.muted):JScrollPane() {
-    val textArea=JTextArea(initial).apply {font=Theme.font(size);foreground=color;isEditable=false}
+    var compact=false
+        set(value) {
+            field=value;textArea.lineWrap=!value
+            verticalScrollBarPolicy=if(value)VERTICAL_SCROLLBAR_NEVER else VERTICAL_SCROLLBAR_AS_NEEDED
+            preferredSize=Dimension(300,if(value)28 else 80)
+            minimumSize=Dimension(0,if(value)28 else 40)
+            maximumSize=Dimension(Int.MAX_VALUE,if(value)28 else 160)
+            toolTipText=if(value)text else null;textArea.toolTipText=toolTipText
+            revalidate()
+        }
+    val textArea=object:JTextArea(initial) {
+        override fun createToolTip()=super.createToolTip().apply {putClientProperty("html.disable",true)}
+    }.apply {font=Theme.font(size);foreground=color;isEditable=false}
     var text:String
         get()=textArea.text
-        set(value) {textArea.text=value;textArea.caretPosition=0;revalidate()}
+        set(value) {textArea.text=value;textArea.caretPosition=0;if(compact) {toolTipText=value;textArea.toolTipText=value};revalidate()}
         init {
         textArea.lineWrap=true;textArea.wrapStyleWord=true;textArea.isOpaque=false
         textArea.border=EmptyBorder(4,4,4,4)
@@ -128,6 +140,7 @@ class DesktopMessage(initial:String,size:Int=14,color:Color=Theme.muted):JScroll
         alignmentX=Component.LEFT_ALIGNMENT
     }
     override fun setForeground(value:Color?) {super.setForeground(value);if(viewport?.view is JTextArea)(viewport.view as JTextArea).foreground=value}
+    override fun createToolTip()=super.createToolTip().apply {putClientProperty("html.disable",true)}
 }
 
 class DesktopSeekFeedback:JLabel() {

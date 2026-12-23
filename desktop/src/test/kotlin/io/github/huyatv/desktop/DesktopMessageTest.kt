@@ -6,6 +6,24 @@ import javax.swing.*
 import java.awt.Dimension
 
 class DesktopMessageTest {
+    @Test fun routinePlayerStatusIsOneLineButFatalDetailsRemainScrollable() {
+        SwingUtilities.invokeAndWait {
+            val details="连接诊断详情\n".repeat(100)
+            val message=DesktopMessage(details,13)
+            message.compact=true
+            assertFalse(message.textArea.lineWrap)
+            assertTrue(message.preferredSize.height<=32)
+            assertEquals(details,message.toolTipText)
+            message.text="正在缓冲…"
+            assertEquals("正在缓冲…",message.toolTipText)
+            message.compact=false
+            message.text=details
+            assertTrue(message.textArea.lineWrap)
+            assertEquals(details,message.text)
+            assertEquals(ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,message.verticalScrollBarPolicy)
+            assertEquals(80,message.preferredSize.height)
+        }
+    }
     @Test fun arrowsLeaveFocusedControlsAvailable() {
         assertFalse(playerArrowTarget(JTextArea()))
         assertFalse(playerArrowTarget(JSlider()))

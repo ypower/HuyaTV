@@ -27,19 +27,22 @@ class SeekGesture {
     var activeDirection=0;private set
     var totalDeltaMs=0L;private set
     private var nextRepeat=0L
+    private var heldSince=0L
     fun press(direction:Int,now:Long):Long {
         require(direction==1 || direction== -1)
         if(activeDirection==direction)return 0
-        activeDirection=direction;nextRepeat=now+HOLD_DELAY_MS
+        activeDirection=direction;heldSince=now;nextRepeat=now+HOLD_DELAY_MS
         val delta=direction*STEP_MS;totalDeltaMs=delta
         return delta
     }
     fun repeat(now:Long):Long {
         if(activeDirection==0 || now<nextRepeat)return 0
         nextRepeat=now+REPEAT_MS
-        val delta=activeDirection*STEP_MS;totalDeltaMs+=delta
+        val elapsed=(now-heldSince).coerceAtLeast(0)
+        val step=when { elapsed>=10000->30000L;elapsed>=5000->20000L;elapsed>=2000->10000L;else->STEP_MS }
+        val delta=activeDirection*step;totalDeltaMs+=delta
         return delta
     }
     fun release(direction:Int) {if(activeDirection==direction)activeDirection=0}
-    fun cancel() {activeDirection=0;totalDeltaMs=0;nextRepeat=0}
+    fun cancel() {activeDirection=0;totalDeltaMs=0;nextRepeat=0;heldSince=0}
 }

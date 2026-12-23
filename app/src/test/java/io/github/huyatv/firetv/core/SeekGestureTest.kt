@@ -13,8 +13,19 @@ class SeekGestureTest {
     @Test fun holdRepeatsAtControlledIntervalsAndDoesNotCatchUpAfterAStall() {
         val g=SeekGesture();g.press(-1,0)
         assertEquals(-5000,g.repeat(450));assertEquals(0,g.repeat(699))
-        assertEquals(-5000,g.repeat(700));assertEquals(-5000,g.repeat(10000))
-        assertEquals(-20000,g.totalDeltaMs);g.cancel();assertEquals(0,g.repeat(11000))
+        assertEquals(-5000,g.repeat(700));assertEquals(-30000,g.repeat(10000))
+        assertEquals(-45000,g.totalDeltaMs);g.cancel();assertEquals(0,g.repeat(11000))
+    }
+    @Test fun longerHoldAcceleratesAtBoundariesAndFreshTapResetsSpeed() {
+        for((elapsed,step) in listOf(1999L to 5000L,2000L to 10000L,4999L to 10000L,5000L to 20000L,9999L to 20000L,10000L to 30000L)) {
+            val g=SeekGesture();assertEquals(5000L,g.press(1,100))
+            assertEquals(0L,g.press(1,150)) // OS repeat must not restart hold time.
+            assertEquals(step,g.repeat(100+elapsed))
+            g.release(1);assertEquals(5000L,g.press(1,20000))
+            assertEquals(5000L,g.repeat(20450))
+            assertEquals(-5000L,g.press(-1,21000))
+            assertEquals(-5000L,g.repeat(21450))
+        }
     }
     @Test fun releasingOldDirectionDoesNotCancelNewDirection() {
         val g=SeekGesture();g.press(1,0);assertEquals(-5000,g.press(-1,100))

@@ -145,14 +145,14 @@ class PlayerStartupRecoveryTest {
         assertTrue(engine.player.playWhenReady)
         state(activity,Player.STATE_ENDED)
         assertTrue("A second immediate EOF must escalate to metadata",failed(activity).contains("a"))
-        assertTrue((activity.findViewById<android.widget.TextView>(R.id.playback_status).text.toString()).contains("刷新播放地址"))
+        assertTrue((activity.findViewById<android.widget.TextView>(R.id.playback_transient_status).text.toString()).contains("刷新播放地址"))
     }
     @Test fun expiredLiveLeaseBypassesCachedReconnect()=withPlayer(ContentKind.LIVE,13_000) { activity ->
         val source=field(activity,"current") as StreamVariant
         set(activity,"current",source.copy(url=source.url+"?wsTime=1"))
         state(activity,Player.STATE_ENDED)
         assertTrue(failed(activity).contains("a"))
-        assertTrue(activity.findViewById<android.widget.TextView>(R.id.playback_status).text.toString().contains("刷新播放地址"))
+        assertTrue(activity.findViewById<android.widget.TextView>(R.id.playback_transient_status).text.toString().contains("刷新播放地址"))
     }
     @Test fun pausedLiveEofDoesNotScheduleReconnect()=withPlayer(ContentKind.LIVE,13_000) { activity ->
         (field(activity,"coordinator") as PlaybackCoordinator).playIntentChanged(false,SystemClock.elapsedRealtime())
@@ -218,7 +218,7 @@ class PlayerStartupRecoveryTest {
     private fun state(activity:PlayerActivity,value:Int)=PlayerActivity::class.java.getDeclaredMethod("onPlayerState",Int::class.javaPrimitiveType).apply {isAccessible=true}.invoke(activity,value)
     private fun withPlayer(kind:ContentKind,elapsed:Long,body:(PlayerActivity)->Unit) {
         org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(60))
-        val controller=Robolectric.buildActivity(PlayerActivity::class.java,Intent(RuntimeEnvironment.getApplication(),PlayerActivity::class.java)).create()
+        val controller=Robolectric.buildActivity(PlayerActivity::class.java,Intent(RuntimeEnvironment.getApplication(),PlayerActivity::class.java).putExtra("room","1")).create()
         val activity=controller.get()
         val engine=PlaybackEngine(activity,{},{},{ wantsPlay->playIntent(activity,wantsPlay) },{})
         set(activity,"input","1")

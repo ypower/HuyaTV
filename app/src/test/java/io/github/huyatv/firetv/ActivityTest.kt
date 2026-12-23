@@ -25,7 +25,7 @@ class ActivityTest {
         show.invoke(activity,"播放失败",true)
         shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
         assertEquals(View.VISIBLE,activity.findViewById<View>(R.id.player_chrome).visibility)
-        show.invoke(activity,"正在重新连接…",false)
+        PlayerActivity::class.java.getDeclaredMethod("beginLoading",String::class.java).apply {isAccessible=true}.invoke(activity,"正在重新连接…")
         shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
         assertEquals("A retry must restore auto-clear after leaving a fatal state",View.GONE,activity.findViewById<View>(R.id.player_chrome).visibility)
         controller.destroy()
